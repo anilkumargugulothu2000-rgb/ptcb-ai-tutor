@@ -21,12 +21,13 @@ const stamp = () => { const d = new Date(); return d.toLocaleDateString(undefine
 const DEF = () => ({ v: 1, q: {}, known: [], dq: {}, lessons: [], R: [], chat: [], set: { name: "", about: "", coach: "", lion: true, coachTalk: true, look: "golden", stage: "sun", pvoice: "en_US-hfc_female-medium", stt: "auto", talk: false, vtype: "piper", kvoice: "af_heart", kReady: false, engine: "ollama", url: "", model: "llama3.2:3b", web: "Llama-3.2-1B-Instruct", voice: "", rate: 0.95, auto: true, autoSend: true }, pin: null });
 let S = DEF();
 try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1) S = { ...DEF(), ...s, set: { ...DEF().set, ...(s.set || {}) } }; } catch (e) {}
+if (!S.set.mig3) { if (/-high$/.test(S.set.pvoice || "")) S.set.pvoice = S.set.pvoice.replace(/-high$/, "-medium"); if (S.set.vtype === "ai") S.set.vtype = "piper"; S.set.mig3 = 1; }
 if (!S.set.mig2) { if (S.set.vtype === "sys") S.set.vtype = "piper"; S.set.mig2 = 1; }
 let saveT = null;
 function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("Couldn't save. Storage may be full."); } }, 300); }
 function saveNow() { clearTimeout(saveT); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
 addEventListener("pagehide", saveNow);
-document.addEventListener("visibilitychange", () => { if (document.hidden) { saveNow(); hiddenAt = Date.now(); } else if (S.pin && hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) showLock(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { saveNow(); hiddenAt = Date.now(); if (typeof freeListener === "function" && !listening) freeListener(); if (typeof stopSpeak === "function" && typeof CO !== "undefined" && !CO) stopSpeak(); } else if (S.pin && hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) showLock(); });
 let hiddenAt = 0;
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 function toast(t) { const m = $("sBackMsg"); if (m) m.textContent = t; }
@@ -43,6 +44,7 @@ const VIEWS = ["home", "learn", "practice", "drugs", "tutor", "settings"];
 const TITLES = { home: "PTCB AI Tutor", learn: "Lessons", practice: "Practice", drugs: "Top 200 drugs", tutor: "AI teacher", settings: "Settings" };
 function view(v) {
   if (v !== "learn" && typeof CO !== "undefined" && CO) stopCoach(false);
+  if (v !== "tutor" && typeof freeListener === "function" && !listening) freeListener();
   for (const x of VIEWS) $("v-" + x).classList.toggle("hide", x !== v);
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
   $("title").textContent = TITLES[v]; curView = v; document.body.dataset.view = v; if (typeof lionDock === "function") { lionDock(); if (v === "tutor") $("lionBubble").classList.add("hide"); }
@@ -295,7 +297,7 @@ async function loadKokoro() {
 }
 const useAI = () => S.set.vtype === "ai";
 const PIPER_LIB = "https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1/+esm";
-const PVOICES = [["en_US-ryan-high", "Ryan · confident, clear (US male, high quality)"], ["en_US-lessac-high", "Lessac · confident, natural (US female, high quality)"], ["en_US-hfc_female-medium", "Hope · warm, friendly (US female)"], ["en_US-amy-medium", "Amy · clear, bright (US female)"], ["en_US-lessac-medium", "Lessac · calm, natural (US female)"], ["en_US-ryan-medium", "Ryan · friendly (US male)"], ["en_US-joe-medium", "Joe · relaxed (US male)"], ["en_US-ryan-low", "Ryan · fastest (US male, lighter quality)"], ["en_US-lessac-low", "Lessac · fastest (US female, lighter quality)"]];
+const PVOICES = [["en_US-ryan-medium", "Ryan · confident, clear (US male)"], ["en_US-lessac-medium", "Lessac · calm, natural (US female)"], ["en_US-hfc_female-medium", "Hope · warm, friendly (US female)"], ["en_US-amy-medium", "Amy · clear, bright (US female)"], ["en_US-joe-medium", "Joe · relaxed (US male)"], ["en_US-ryan-low", "Ryan · fastest (US male, lighter quality)"], ["en_US-lessac-low", "Lessac · fastest (US female, lighter quality)"]];
 let piper = null, pLoading = null, pWorker = null, pSeq = 0; const pWait = {};
 function makeWorker(src) { return new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })), { type: "module" }); }
 function piperWorker() {
@@ -314,15 +316,17 @@ self.onmessage = async (e) => { const { id, op, text, voice } = e.data;
 }
 function pCall(msg, prog) { const id = ++pSeq; return new Promise((res, rej) => { pWait[id] = { res, rej, prog }; pWorker.postMessage({ id, ...msg }); }); }
 // Spoken sentences are saved, so anything said before plays instantly next time.
-const memAudio = new Map();
+const memAudio = new Map(); // small, capped: only short phrases stay in memory
+function remember(key, blob) { memAudio.set(key, blob); while (memAudio.size > 10) memAudio.delete(memAudio.keys().next().value); }
 const hashText = (t) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
 async function cachedVoice(text, voice, make) {
   const key = voice + ":" + hashText(text);
+  const short = text.length <= 120;
   if (memAudio.has(key)) return memAudio.get(key);
   const req = new Request("tts/" + key);
-  try { const c = await caches.open("ptcb-tts"); const hit = await c.match(req); if (hit) { const b = await hit.blob(); memAudio.set(key, b); return b; } } catch (e) {}
+  try { const c = await caches.open("ptcb-tts"); const hit = await c.match(req); if (hit) { const b = await hit.blob(); if (short) remember(key, b); return b; } } catch (e) {}
   const blob = await make();
-  memAudio.set(key, blob);
+  if (short) remember(key, blob);
   try { const c = await caches.open("ptcb-tts"); await c.put(req, new Response(blob, { headers: { "Content-Type": blob.type || "audio/wav" } })); } catch (e) {}
   return blob;
 }
@@ -341,7 +345,7 @@ async function loadPiper() {
       catch (e) { pWorker = false; }
     }
     if (!piper) { const tts = await import(PIPER_LIB); let have = []; try { have = await tts.stored(); } catch (e) {} if (!have.includes(v)) await tts.download(v, (pr) => pr && pr.total && prog([pr.loaded, pr.total])); piper = tts; }
-    S.set.pReady = true; save(); pMsg("Natural voice ready" + (self.crossOriginIsolated ? " (fast mode)." : ".")); warmPhrases(); return piper;
+    S.set.pReady = true; save(); pMsg("Natural voice ready."); warmPhrases(); return piper;
   })();
   try { return await pLoading; } catch (e) { pLoading = null; pMsg("Couldn't load the natural voice: " + (e && e.message ? e.message : e) + ". Using the iPhone voice for now."); throw e; }
 }
@@ -349,8 +353,8 @@ async function loadPiper() {
 let warmed = false;
 function warmPhrases() {
   if (warmed) return; warmed = true;
-  const list = [...CHEER, ...NUDGE, "I'm listening.", "Let me think about that."];
-  (async () => { for (const t of list) { try { await piperBlob(t); } catch (e) { return; } await new Promise((r) => setTimeout(r, 300)); } })();
+  const list = CHEER.slice(0, 3).concat(NUDGE.slice(0, 1));
+  setTimeout(async () => { if (speaking) { warmed = false; return; } for (const t of list) { try { await piperBlob(t); } catch (e) { return; } await new Promise((r) => setTimeout(r, 800)); } }, 30000);
 }
 // One audio element, unlocked by the first tap, so iPhone lets later speech play.
 const player = new Audio(); player.preload = "auto";
@@ -629,7 +633,8 @@ async function startListening(auto) {
 }
 $("mic").onclick = () => { unlockSpeech(); startListening(false); };
 $("bigMic").onclick = () => { unlockSpeech(); if (speaking && !listening) { stopSpeak(); } talkPause = false; emptyListens = 0; startListening(!!S.set.talk); };
-$("talkMode").onchange = () => { S.set.talk = $("talkMode").checked; if (S.set.talk) { S.set.auto = true; $("autoSpeak").checked = true; } save(); unlockSpeech(); if (S.set.talk) { lionText("Talk mode is on. Ask me anything, and after I answer I'll listen again.", 5000); startListening(true); } else { if (listening && stopRec) stopRec(); } };
+$("talkMode").onchange = () => { S.set.talk = $("talkMode").checked; if (!S.set.talk) freeListener(); if (S.set.talk) { S.set.auto = true; $("autoSpeak").checked = true; } save(); unlockSpeech(); if (S.set.talk) { lionText("Talk mode is on. Ask me anything, and after I answer I'll listen again.", 5000); startListening(true); } else { if (listening && stopRec) stopRec(); } };
+function freeListener() { if (aWorker) { try { aWorker.terminate(); } catch (e) {} } aWorker = null; asr = null; asrLoading = null; if (actx) { try { actx.close(); } catch (e) {} actx = null; } }
 function afterAnswer() { if (S.set.talk && !talkPause && curView === "tutor" && !listening) setTimeout(() => { if (!speaking && !busy && !talkPause) startListening(true); }, 1200); }
 
 /* ================= AI teacher (free: Ollama or in-browser WebLLM) ================= */
@@ -777,7 +782,7 @@ function renderSettings() {
   $("sLook").value = S.set.look || "golden"; $("sStage").value = S.set.stage || "sun"; $("sSTT").value = S.set.stt || "auto";
   $("sPVoice").innerHTML = PVOICES.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join(""); $("sPVoice").value = S.set.pvoice || PVOICES[0][0];
   $("sPiperV").classList.toggle("hide", (S.set.vtype || "piper") !== "piper");
-  if (piper) pMsg("Natural voice ready."); else if (!pLoading) pMsg(S.set.pReady ? "Downloaded. It loads when the lion speaks." : "Not downloaded yet. Use Wi-Fi: 60 MB (medium) or 115 MB (high quality), one time only.");
+  if (piper) pMsg("Natural voice ready."); else if (!pLoading) pMsg(S.set.pReady ? "Downloaded. It loads when the lion speaks." : "Not downloaded yet. Use Wi-Fi: about 60 MB, one time only.");
   $("sSTTMsg").textContent = asr ? "On-iPhone listener ready." : (S.set.asrReady ? "On-iPhone listener downloaded." : "");
   $("sLion").checked = !!S.set.lion; $("sCoachTalk").checked = !!S.set.coachTalk;
   $("sName").value = S.set.name || ""; $("sAbout").value = S.set.about || ""; $("sCoach").value = S.set.coach || ""; $("sCoach").placeholder = S.set.name ? S.set.name + "'s Assistant" : "Your name's Assistant";
@@ -848,15 +853,11 @@ $("sReset").onclick = () => { if (!resetArm) { resetArm = true; $("sResetMsg").t
 /* ================= boot ================= */
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
-  // Turn on multi-core "fast mode": reload (at most twice) once the service worker that adds the headers is in control.
-  const goIsolated = () => { const n = +(sessionStorage.getItem("coi") || 0); if (!self.crossOriginIsolated && n < 2) { sessionStorage.setItem("coi", String(n + 1)); location.reload(); } };
-  navigator.serviceWorker.addEventListener("controllerchange", goIsolated);
-  if (navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(() => setTimeout(goIsolated, 300));
+
 }
 renderHome(); availInfo();
-if (S.set.vtype === "ai" && S.set.kReady) setTimeout(() => loadKokoro().catch(() => {}), 1500);
 if (S.set.vtype === "piper" && S.set.pReady) setTimeout(() => loadPiper().catch(() => {}), 2500);
-if (S.set.asrReady && S.set.talk) setTimeout(() => loadASR().catch(() => {}), 4000);
+
 applyLook();
 setTimeout(() => { $("splash").classList.add("gone"); setTimeout(() => $("splash").remove(), 500); }, 600);
 if (S.pin) showLock();
