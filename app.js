@@ -293,7 +293,7 @@ async function loadKokoro() {
 }
 const useAI = () => S.set.vtype === "ai";
 const PIPER_LIB = "https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1/+esm";
-const PVOICES = [["en_US-ryan-high", "Ryan · confident, clear (US male, high quality)"], ["en_US-lessac-high", "Lessac · confident, natural (US female, high quality)"], ["en_US-hfc_female-medium", "Hope · warm, friendly (US female)"], ["en_US-amy-medium", "Amy · clear, bright (US female)"], ["en_US-lessac-medium", "Lessac · calm, natural (US female)"], ["en_US-ryan-medium", "Ryan · friendly (US male)"], ["en_US-joe-medium", "Joe · relaxed (US male)"]];
+const PVOICES = [["en_US-ryan-high", "Ryan · confident, clear (US male, high quality)"], ["en_US-lessac-high", "Lessac · confident, natural (US female, high quality)"], ["en_US-hfc_female-medium", "Hope · warm, friendly (US female)"], ["en_US-amy-medium", "Amy · clear, bright (US female)"], ["en_US-lessac-medium", "Lessac · calm, natural (US female)"], ["en_US-ryan-medium", "Ryan · friendly (US male)"], ["en_US-joe-medium", "Joe · relaxed (US male)"], ["en_US-ryan-low", "Ryan · fastest (US male, lighter quality)"], ["en_US-lessac-low", "Lessac · fastest (US female, lighter quality)"]];
 let piper = null, pLoading = null, pWorker = null, pSeq = 0; const pWait = {};
 function makeWorker(src) { return new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })), { type: "module" }); }
 function piperWorker() {
@@ -824,8 +824,10 @@ $("sReset").onclick = () => { if (!resetArm) { resetArm = true; $("sResetMsg").t
 /* ================= boot ================= */
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
-  const goIsolated = () => { if (!self.crossOriginIsolated && !sessionStorage.getItem("coi")) { sessionStorage.setItem("coi", "1"); location.reload(); } };
-  if (navigator.serviceWorker.controller) goIsolated(); else navigator.serviceWorker.addEventListener("controllerchange", goIsolated);
+  // Turn on multi-core "fast mode": reload (at most twice) once the service worker that adds the headers is in control.
+  const goIsolated = () => { const n = +(sessionStorage.getItem("coi") || 0); if (!self.crossOriginIsolated && n < 2) { sessionStorage.setItem("coi", String(n + 1)); location.reload(); } };
+  navigator.serviceWorker.addEventListener("controllerchange", goIsolated);
+  if (navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(() => setTimeout(goIsolated, 300));
 }
 renderHome(); availInfo();
 if (S.set.vtype === "ai" && S.set.kReady) setTimeout(() => loadKokoro().catch(() => {}), 1500);
