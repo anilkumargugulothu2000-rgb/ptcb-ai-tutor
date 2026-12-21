@@ -134,7 +134,7 @@ nav#tabs button.on{color:var(--sky)}
 .mood-wow .lion .open{transform:scaleY(.8)}.mood-wow .lion .closed{opacity:0}
 .lion .bl,.lion .br{transform-box:fill-box;transform-origin:center;transition:transform .25s}
 .lion-dock{position:fixed;right:10px;bottom:calc(74px + var(--bot));z-index:12;display:flex;align-items:flex-end;gap:6px;pointer-events:none}
-.lion-btn{pointer-events:auto;width:86px;height:86px;padding:0;border:0;background:transparent;filter:drop-shadow(0 4px 8px rgba(0,0,0,.25))}
+.lion-btn{pointer-events:auto;width:86px;height:86px;padding:0;border:0;background:transparent;box-shadow:0 4px 12px rgba(0,0,0,.22);border-radius:50%}
 .lion-bubble{pointer-events:auto;margin-bottom:64px!important;max-width:min(62vw,300px);background:var(--bg);color:var(--ink);border:2px solid var(--skyl);border-radius:18px 18px 4px 18px;padding:10px 12px;font-size:15px;line-height:1.35;box-shadow:0 4px 14px rgba(0,0,0,.15);margin-bottom:46px;max-height:40vh;overflow:auto}
 .lion-hero{display:grid;justify-items:center;margin:-4px 0 2px}
 .lion-big{width:130px;height:130px}
@@ -185,3 +185,5 @@ body[data-view=tutor] #nowBar{bottom:calc(136px + var(--bot));right:8px}
 .lion-dock.flip .lion-bubble{border-radius:18px 18px 18px 4px}
 .lion-dock.below{align-items:flex-start}
 .lion-dock.below .lion-bubble{margin-bottom:0!important;margin-top:70px}
+
+.lion{will-change:transform}.lion .eye,.lion .cap,.lion .open{will-change:transform}

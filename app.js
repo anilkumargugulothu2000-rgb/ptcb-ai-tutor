@@ -294,18 +294,61 @@ async function loadKokoro() {
 const useAI = () => S.set.vtype === "ai";
 const PIPER_LIB = "https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1/+esm";
 const PVOICES = [["en_US-ryan-high", "Ryan · confident, clear (US male, high quality)"], ["en_US-lessac-high", "Lessac · confident, natural (US female, high quality)"], ["en_US-hfc_female-medium", "Hope · warm, friendly (US female)"], ["en_US-amy-medium", "Amy · clear, bright (US female)"], ["en_US-lessac-medium", "Lessac · calm, natural (US female)"], ["en_US-ryan-medium", "Ryan · friendly (US male)"], ["en_US-joe-medium", "Joe · relaxed (US male)"]];
-let piper = null, pLoading = null;
+let piper = null, pLoading = null, pWorker = null, pSeq = 0; const pWait = {};
+function makeWorker(src) { return new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })), { type: "module" }); }
+function piperWorker() {
+  if (pWorker !== null) return pWorker;
+  try {
+    pWorker = makeWorker(`import * as tts from "${PIPER_LIB}";
+self.onmessage = async (e) => { const { id, op, text, voice } = e.data;
+  try {
+    if (op === "load") { let have = []; try { have = await tts.stored(); } catch (x) {} if (!have.includes(voice)) await tts.download(voice, (p) => self.postMessage({ id, progress: p && p.total ? [p.loaded, p.total] : null })); await tts.predict({ text: "Hi.", voiceId: voice }); self.postMessage({ id, ok: true }); }
+    else { const blob = await tts.predict({ text, voiceId: voice }); self.postMessage({ id, ok: true, blob }); }
+  } catch (err) { self.postMessage({ id, error: String((err && err.message) || err) }); } };`);
+    pWorker.onmessage = (e) => { const w = pWait[e.data.id]; if (!w) return; if (e.data.progress) { w.prog && w.prog(e.data.progress); return; } delete pWait[e.data.id]; e.data.error ? w.rej(new Error(e.data.error)) : w.res(e.data); };
+    pWorker.onerror = () => { for (const k in pWait) { pWait[k].rej(new Error("voice worker failed")); delete pWait[k]; } pWorker = false; };
+  } catch (e) { pWorker = false; }
+  return pWorker;
+}
+function pCall(msg, prog) { const id = ++pSeq; return new Promise((res, rej) => { pWait[id] = { res, rej, prog }; pWorker.postMessage({ id, ...msg }); }); }
+// Spoken sentences are saved, so anything said before plays instantly next time.
+const memAudio = new Map();
+const hashText = (t) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+async function cachedVoice(text, voice, make) {
+  const key = voice + ":" + hashText(text);
+  if (memAudio.has(key)) return memAudio.get(key);
+  const req = new Request("tts/" + key);
+  try { const c = await caches.open("ptcb-tts"); const hit = await c.match(req); if (hit) { const b = await hit.blob(); memAudio.set(key, b); return b; } } catch (e) {}
+  const blob = await make();
+  memAudio.set(key, blob);
+  try { const c = await caches.open("ptcb-tts"); await c.put(req, new Response(blob, { headers: { "Content-Type": blob.type || "audio/wav" } })); } catch (e) {}
+  return blob;
+}
+async function piperBlob(text) {
+  const voice = S.set.pvoice || PVOICES[0][0];
+  return cachedVoice(text, voice, async () => { if (pWorker) return (await pCall({ op: "say", text, voice })).blob; return piper.predict({ text, voiceId: voice }); });
+}
 function pMsg(t) { const el = $("sPMsg"); if (el) el.textContent = t; }
 async function loadPiper() {
   if (pLoading) return pLoading;
   pLoading = (async () => {
-    const tts = await import(PIPER_LIB);
     const v = S.set.pvoice || PVOICES[0][0];
-    let have = []; try { have = await tts.stored(); } catch (e) {}
-    if (!have.includes(v)) { setNow("⬇️ Downloading natural voice (one time)…"); await tts.download(v, (pr) => { const t = pr && pr.total ? `Downloading voice… ${Math.round(pr.loaded / 1048576)} of ${Math.round(pr.total / 1048576)} MB` : "Downloading voice…"; pMsg(t); setNow("⬇️ " + t); }); }
-    piper = tts; S.set.pReady = true; save(); pMsg("Natural voice ready."); return tts;
+    const prog = (pr) => { const t = `Downloading voice… ${Math.round(pr[0] / 1048576)} of ${Math.round(pr[1] / 1048576)} MB`; pMsg(t); if (speaking) setNow("⬇️ " + t); };
+    if (piperWorker()) {
+      try { await pCall({ op: "load", voice: v }, prog); piper = "worker"; }
+      catch (e) { pWorker = false; }
+    }
+    if (!piper) { const tts = await import(PIPER_LIB); let have = []; try { have = await tts.stored(); } catch (e) {} if (!have.includes(v)) await tts.download(v, (pr) => pr && pr.total && prog([pr.loaded, pr.total])); piper = tts; }
+    S.set.pReady = true; save(); pMsg("Natural voice ready" + (self.crossOriginIsolated ? " (fast mode)." : ".")); warmPhrases(); return piper;
   })();
   try { return await pLoading; } catch (e) { pLoading = null; pMsg("Couldn't load the natural voice: " + (e && e.message ? e.message : e) + ". Using the iPhone voice for now."); throw e; }
+}
+// Pre-make short everyday phrases in the background so the lion's reactions are instant.
+let warmed = false;
+function warmPhrases() {
+  if (warmed) return; warmed = true;
+  const list = [...CHEER, ...NUDGE, "I'm listening.", "Let me think about that."];
+  (async () => { for (const t of list) { try { await piperBlob(t); } catch (e) { return; } await new Promise((r) => setTimeout(r, 300)); } })();
 }
 // One audio element, unlocked by the first tap, so iPhone lets later speech play.
 const player = new Audio(); player.preload = "auto";
@@ -335,10 +378,10 @@ function saySystem(text, id) {
 }
 function playUrl(url, rate = 1) { return new Promise((res) => { player.onended = res; player.onerror = res; player.src = url; player.defaultPlaybackRate = rate; player.playbackRate = rate; player.play().catch(() => { voiceMsg("Tap the play button again to allow sound."); res(); }); }); }
 async function sayNeural(text, id, kind) {
-  const all = chunkText(text, 260), first = chunkText(all[0] || text, 90);
+  const all = chunkText(text, 220), first = chunkText(all[0] || text, 60);
   const chunks = [first[0], ...first.slice(1), ...all.slice(1)].filter(Boolean);
   const gen = kind === "piper"
-    ? (c) => piper.predict({ text: c, voiceId: S.set.pvoice || PVOICES[0][0] }).then((blob) => URL.createObjectURL(blob))
+    ? (c) => piperBlob(c).then((blob) => URL.createObjectURL(blob))
     : (c) => kokoro.generate(c, { voice: S.set.kvoice || "af_heart", speed: +S.set.rate || 1 }).then((a) => URL.createObjectURL(a.toBlob()));
   const rate = kind === "piper" ? (+S.set.rate || 1) : 1;
   let next = gen(chunks[0]);
@@ -448,8 +491,33 @@ const ASR_LIB = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/+esm";
 let emptyListens = 0, talkPause = false, rec = null, listening = false, asr = null, asrLoading = null, actx = null, stopRec = null;
 function listenState(t) { const el = $("listenState"); if (!el) return; el.textContent = t || ""; el.classList.toggle("hide", !t); }
 function micOn(on) { listening = on; $("mic").classList.toggle("listening", on); $("bigMic").classList.toggle("listening", on); $("bigMic").textContent = on ? "■ Done talking" : "🎙 Tap to talk"; if (on) lionMood("wow", 0); else lionMood(null); }
+let aWorker = null, aSeq = 0; const aWait = {};
+function asrWorker() {
+  if (aWorker !== null) return aWorker;
+  try {
+    aWorker = makeWorker(`import { pipeline } from "${ASR_LIB}";
+let p = null;
+self.onmessage = async (e) => { const { id, op, pcm } = e.data;
+  try {
+    if (!p) p = await pipeline("automatic-speech-recognition", "Xenova/whisper-tiny.en", { dtype: "q8", progress_callback: (x) => { if (x && x.status === "progress" && x.total) self.postMessage({ id, progress: [x.file, x.loaded, x.total] }); } });
+    if (op === "load") self.postMessage({ id, ok: true });
+    else { const out = await p(pcm); self.postMessage({ id, ok: true, text: (out && out.text) || "" }); }
+  } catch (err) { self.postMessage({ id, error: String((err && err.message) || err) }); } };`);
+    aWorker.onmessage = (e) => { const w = aWait[e.data.id]; if (!w) return; if (e.data.progress) { w.prog && w.prog(e.data.progress); return; } delete aWait[e.data.id]; e.data.error ? w.rej(new Error(e.data.error)) : w.res(e.data); };
+    aWorker.onerror = () => { for (const k in aWait) { aWait[k].rej(new Error("listener worker failed")); delete aWait[k]; } aWorker = false; };
+  } catch (e) { aWorker = false; }
+  return aWorker;
+}
+function aCall(msg, prog, transfer) { const id = ++aSeq; return new Promise((res, rej) => { aWait[id] = { res, rej, prog }; aWorker.postMessage({ id, ...msg }, transfer || []); }); }
 async function loadASR() {
   if (asr) return asr; if (asrLoading) return asrLoading;
+  if (asrWorker()) {
+    asrLoading = (async () => { const seen = {}; listenState("⬇️ Getting the voice listener ready (one-time download, about 40 MB)…");
+      await aCall({ op: "load" }, ([f, x, y]) => { seen[f] = [x, y]; let a = 0, b = 0; for (const k in seen) { a += seen[k][0]; b += seen[k][1]; } listenState(`⬇️ Voice listener: ${Math.round(a / 1048576)} of ${Math.round(b / 1048576)} MB`); });
+      asr = async (pcm) => ({ text: (await aCall({ op: "run", pcm }, null, [pcm.buffer])).text });
+      S.set.asrReady = true; save(); $("sSTTMsg") && ($("sSTTMsg").textContent = "On-iPhone listener ready."); listenState(""); return asr; })();
+    try { return await asrLoading; } catch (e) { asrLoading = null; aWorker = false; }
+  }
   asrLoading = (async () => {
     listenState("⬇️ Getting the voice listener ready (one-time download, about 40 MB)…"); $("sSTTMsg") && ($("sSTTMsg").textContent = "Downloading the on-iPhone listener…");
     const { pipeline } = await import(ASR_LIB);
@@ -708,7 +776,7 @@ $("sLionReset").onclick = () => { delete S.set.lionPos; save(); const d = $("lio
 $("sLook").onchange = () => { S.set.look = $("sLook").value; save(); applyLook(); lionMood("happy", 1500); };
 $("sStage").onchange = () => { S.set.stage = $("sStage").value; save(); applyLook(); };
 $("sSTT").onchange = () => { S.set.stt = $("sSTT").value; S.set.srFailed = false; save(); if (S.set.stt === "whisper") loadASR().catch(() => {}); };
-$("sPVoice").onchange = () => { S.set.pvoice = $("sPVoice").value; pLoading = null; piper = null; save(); renderSettings(); };
+$("sPVoice").onchange = () => { S.set.pvoice = $("sPVoice").value; pLoading = null; piper = null; warmed = false; save(); renderSettings(); };
 $("sPLoad").onclick = () => { S.set.vtype = "piper"; save(); renderSettings(); loadPiper().then(() => pMsg("Natural voice ready. Tap ▶ Test voice.")).catch(() => {}); };
 $("sChime").onclick = () => { const a = new Audio("chime.wav"); a.play().then(() => voiceMsg("Did you hear a chime? If yes, your speaker works. Pick a Natural voice and tap ▶ Test voice.")).catch(() => voiceMsg("The iPhone blocked the sound. Raise the volume and try again.")); };
 $("sKVoice").onchange = () => { S.set.kvoice = $("sKVoice").value; save(); };
@@ -754,10 +822,15 @@ let resetArm = false;
 $("sReset").onclick = () => { if (!resetArm) { resetArm = true; $("sResetMsg").textContent = "Tap again to erase everything. Save a backup first if you want to keep it."; setTimeout(() => { resetArm = false; $("sResetMsg").textContent = ""; }, 6000); return; } const set = S.set, pin = S.pin; S = DEF(); S.set = set; S.pin = pin; saveNow(); $("sResetMsg").textContent = "All progress erased."; resetArm = false; };
 
 /* ================= boot ================= */
-if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+  const goIsolated = () => { if (!self.crossOriginIsolated && !sessionStorage.getItem("coi")) { sessionStorage.setItem("coi", "1"); location.reload(); } };
+  if (navigator.serviceWorker.controller) goIsolated(); else navigator.serviceWorker.addEventListener("controllerchange", goIsolated);
+}
 renderHome(); availInfo();
 if (S.set.vtype === "ai" && S.set.kReady) setTimeout(() => loadKokoro().catch(() => {}), 1500);
-if (S.set.vtype === "piper" && S.set.pReady) setTimeout(() => loadPiper().catch(() => {}), 1200);
+if (S.set.vtype === "piper" && S.set.pReady) setTimeout(() => loadPiper().catch(() => {}), 2500);
+if (S.set.asrReady && S.set.talk) setTimeout(() => loadASR().catch(() => {}), 4000);
 applyLook();
 setTimeout(() => { $("splash").classList.add("gone"); setTimeout(() => $("splash").remove(), 500); }, 600);
 if (S.pin) showLock();
