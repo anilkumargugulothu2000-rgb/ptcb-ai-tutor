@@ -330,10 +330,30 @@ async function cachedVoice(text, voice, make) {
   try { const c = await caches.open("ptcb-tts"); await c.put(req, new Response(blob, { headers: { "Content-Type": blob.type || "audio/wav" } })); } catch (e) {}
   return blob;
 }
-async function piperBlob(text) {
-  const voice = S.set.pvoice || PVOICES[0][0];
-  return cachedVoice(text, voice, async () => { if (pWorker) return (await pCall({ op: "say", text, voice })).blob; return piper.predict({ text, voiceId: voice }); });
+const inflight = new Map();
+function piperBlob(text) {
+  const voice = S.set.pvoice || PVOICES[0][0], k = voice + "|" + text;
+  if (inflight.has(k)) return inflight.get(k);
+  const pr = cachedVoice(text, voice, async () => { if (pWorker) return (await pCall({ op: "say", text, voice })).blob; return piper.predict({ text, voiceId: voice }); }).finally(() => inflight.delete(k));
+  inflight.set(k, pr); return pr;
 }
+async function isPrepared(text) { try { const c = await caches.open("ptcb-tts"); return !!(await c.match(new Request("tts/" + (S.set.pvoice || PVOICES[0][0]) + ":" + hashText(text)))); } catch (e) { return false; } }
+// Keeps the voice engine busy preparing upcoming sentences (in order), so speech never waits idle.
+let prepQ = [], prepRun = 0;
+function prepare(texts, onProgress) {
+  const run = ++prepRun; prepQ = texts.slice();
+  const total = prepQ.length; let done = 0;
+  (async () => {
+    if (S.set.vtype !== "piper") return;
+    try { await loadPiper(); } catch (e) { return; }
+    while (prepQ.length && run === prepRun) {
+      const t = prepQ.shift();
+      try { if (!(await isPrepared(t))) await piperBlob(t); } catch (e) { return; }
+      done++; if (onProgress) onProgress(done, total);
+    }
+  })();
+}
+function stopPrepare() { prepRun++; prepQ = []; }
 function pMsg(t) { const el = $("sPMsg"); if (el) el.textContent = t; }
 async function loadPiper() {
   if (pLoading) return pLoading;
@@ -383,9 +403,9 @@ function saySystem(text, id) {
   });
 }
 function playUrl(url, rate = 1) { return new Promise((res) => { player.onended = res; player.onerror = res; player.src = url; player.defaultPlaybackRate = rate; player.playbackRate = rate; player.play().catch(() => { voiceMsg("Tap the play button again to allow sound."); res(); }); }); }
+function speechChunks(text) { const all = chunkText(text, 220), first = chunkText(all[0] || text, 60); return [first[0], ...first.slice(1), ...all.slice(1)].filter(Boolean); }
 async function sayNeural(text, id, kind) {
-  const all = chunkText(text, 220), first = chunkText(all[0] || text, 60);
-  const chunks = [first[0], ...first.slice(1), ...all.slice(1)].filter(Boolean);
+  const chunks = speechChunks(text);
   const gen = kind === "piper"
     ? (c) => piperBlob(c).then((blob) => URL.createObjectURL(blob))
     : (c) => kokoro.generate(c, { voice: S.set.kvoice || "af_heart", speed: +S.set.rate || 1 }).then((a) => URL.createObjectURL(a.toBlob()));
@@ -463,6 +483,7 @@ function playCoach(i, simple, intro) {
   if (simple) items.push({ status: "🔁 Simpler: " + sec.head, say: `Let me say that more simply. ${sec.simple}` });
   else items.push({ status: `🎧 Part ${i + 1} of ${CO.secs.length}: ${sec.head}`, say: (i > 0 ? `Next: ${sec.head}. ` : "") + sec.talk });
   runQueue(items, null);
+  if (S.set.vtype === "piper") { const ahead = []; for (const it of items) ahead.push(...speechChunks(it.say)); for (let k = i + 1; k < CO.secs.length; k++) ahead.push(...speechChunks(`Next: ${CO.secs[k].head}. ` + CO.secs[k].talk)); prepare(ahead); }
   const rid = runId, me = CO;
   waitSpeech(rid).then((finished) => { if (!finished || CO !== me) return; if (CO.i < CO.secs.length - 1) playCoach(CO.i + 1, false, false); else finishCoach(); });
 }
@@ -475,7 +496,7 @@ function finishCoach() {
   CO = null; $("coachDone").classList.remove("hide"); $("coachDone").scrollIntoView({ behavior: "smooth", block: "center" });
   speak(`That's the whole lesson${nm}. ${pick(["Great job staying focused.", "You're one step closer to passing the PTCE.", "Well done. You're building real exam confidence."])} When you're ready, tap the button for questions.`);
 }
-function stopCoach(silent) { if (!CO) return; CO = null; if (!silent) stopSpeak(); $("coachBar").classList.add("hide"); $("lSpeak").textContent = "🎧 Coach me"; $("lBody").querySelectorAll("h2").forEach((h) => h.classList.remove("now")); }
+function stopCoach(silent) { if (!CO) return; CO = null; stopPrepare(); if (!silent) stopSpeak(); $("coachBar").classList.add("hide"); $("lSpeak").textContent = "🎧 Coach me"; $("lBody").querySelectorAll("h2").forEach((h) => h.classList.remove("now")); }
 $("cPrev").onclick = () => { if (CO) playCoach(Math.max(0, CO.i - 1), false, false); };
 $("cNext").onclick = () => { if (!CO) return; if (CO.i < CO.secs.length - 1) playCoach(CO.i + 1, false, false); else finishCoach(); };
 $("cSimple").onclick = () => { if (CO) playCoach(CO.i, true, false); };
@@ -807,6 +828,13 @@ $("sStage").onchange = () => { S.set.stage = $("sStage").value; save(); applyLoo
 $("sSTT").onchange = () => { S.set.stt = $("sSTT").value; S.set.srFailed = false; save(); if (S.set.stt === "whisper") loadASR().catch(() => {}); };
 $("sPVoice").onchange = () => { S.set.pvoice = $("sPVoice").value; pLoading = null; piper = null; warmed = false; save(); renderSettings(); };
 $("sPLoad").onclick = () => { S.set.vtype = "piper"; save(); renderSettings(); loadPiper().then(() => pMsg("Natural voice ready. Tap ▶ Test voice.")).catch(() => {}); };
+$("sPrepAll").onclick = () => {
+  if (S.set.vtype !== "piper") { $("sPrepMsg").textContent = "Choose a Natural voice first."; return; }
+  const texts = [];
+  for (const l of LESSONS) { const secs = lessonSections(l); secs.forEach((sec, k) => texts.push(...speechChunks((k > 0 ? `Next: ${sec.head}. ` : "") + sec.talk))); }
+  $("sPrepMsg").textContent = "Preparing… keep the app open (best on Wi-Fi and charging).";
+  prepare(texts, (d, t) => { $("sPrepMsg").textContent = d < t ? `Preparing lessons… ${Math.round((d / t) * 100)}% (${d} of ${t} parts)` : "All 8 lessons are ready. Coach me will now play instantly, even offline."; });
+};
 $("sChime").onclick = () => { const a = new Audio("chime.wav"); a.play().then(() => voiceMsg("Did you hear a chime? If yes, your speaker works. Pick a Natural voice and tap ▶ Test voice.")).catch(() => voiceMsg("The iPhone blocked the sound. Raise the volume and try again.")); };
 $("sKVoice").onchange = () => { S.set.kvoice = $("sKVoice").value; save(); };
 $("sKLoad").onclick = () => { S.set.vtype = "ai"; save(); renderSettings(); loadKokoro().then(() => { kMsg("AI voice ready. Tap ▶ Test voice."); }).catch(() => {}); };
