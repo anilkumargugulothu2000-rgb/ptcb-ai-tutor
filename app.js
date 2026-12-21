@@ -17,7 +17,7 @@ const fmt = (s) => { s = Math.max(0, s); return Math.floor(s / 3600) + ":" + Str
 const stamp = () => { const d = new Date(); return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); };
 
 /* ================= storage (this iPhone only) ================= */
-const DEF = () => ({ v: 1, q: {}, known: [], dq: {}, lessons: [], R: [], chat: [], set: { name: "", about: "", coach: "", vtype: "sys", kvoice: "af_heart", kReady: false, engine: "ollama", url: "", model: "llama3.2:3b", web: "Llama-3.2-1B-Instruct", voice: "", rate: 1, auto: false }, pin: null });
+const DEF = () => ({ v: 1, q: {}, known: [], dq: {}, lessons: [], R: [], chat: [], set: { name: "", about: "", coach: "", lion: true, coachTalk: true, vtype: "sys", kvoice: "af_heart", kReady: false, engine: "ollama", url: "", model: "llama3.2:3b", web: "Llama-3.2-1B-Instruct", voice: "", rate: 0.95, auto: true, autoSend: true }, pin: null });
 let S = DEF();
 try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1) S = { ...DEF(), ...s, set: { ...DEF().set, ...(s.set || {}) } }; } catch (e) {}
 let saveT = null;
@@ -42,7 +42,7 @@ const TITLES = { home: "PTCB AI Tutor", learn: "Lessons", practice: "Practice", 
 function view(v) {
   for (const x of VIEWS) $("v-" + x).classList.toggle("hide", x !== v);
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
-  $("title").textContent = TITLES[v];
+  $("title").textContent = TITLES[v]; curView = v; document.body.dataset.view = v; if (typeof lionDock === "function") { lionDock(); if (v === "tutor") $("lionBubble").classList.add("hide"); }
   if (v === "home") renderHome();
   if (v === "learn") renderLessons();
   if (v === "practice") availInfo();
@@ -109,7 +109,7 @@ function md(src) {
   }
   close(); return out.join("");
 }
-const plain = (src) => src.split("\n").map((l) => { l = l.trim(); if (!l) return ""; l = l.replace(/^## /, "").replace(/^- /, "").replace(/^\|/, "").replace(/\|$/, "").replace(/\s*\|\s*/g, ", ").replace(/\*\*/g, ""); return /[.!?:]$/.test(l) ? l : l + "."; }).join(" ").replace(/→/g, " to ").replace(/−/g, " minus ").replace(/×/g, " times ").replace(/÷/g, " divided by ").replace(/\s+/g, " ");
+const plain = (src) => src.split("\n").map((l) => { l = l.trim(); if (!l) return ""; l = l.replace(/^## /, "").replace(/^- /, "").replace(/^\|/, "").replace(/\|$/, "").replace(/\s*\|\s*/g, ", ").replace(/\*\*/g, "").replace(/[,\s]+$/, ""); return /[.!?:]$/.test(l) ? l : l + "."; }).join(" ").replace(/→/g, " to ").replace(/−/g, " minus ").replace(/×/g, " times ").replace(/÷/g, " divided by ").replace(/\s+/g, " ");
 let curLesson = null;
 function renderLessons() {
   $("lRead").classList.add("hide"); $("lList").classList.remove("hide");
@@ -160,7 +160,7 @@ function drawP() {
   $("pSay").classList.toggle("hide", !ans); $("pTutor").classList.toggle("hide", !ans || PR.pick === q.a);
   $("pNext").disabled = !ans; $("pNext").textContent = PR.i === PR.qs.length - 1 ? "Finish" : "Next →";
 }
-$("pOpts").onclick = (e) => { const b = e.target.closest(".opt"); if (!b || PR.pick !== null) return; const q = byId[PR.qs[PR.i]]; PR.pick = +b.dataset.j; const ok = PR.pick === q.a; PR.done++; if (ok) PR.ok++; else PR.miss.push(q.id); record(q, ok); drawP(); };
+$("pOpts").onclick = (e) => { const b = e.target.closest(".opt"); if (!b || PR.pick !== null) return; const q = byId[PR.qs[PR.i]]; PR.pick = +b.dataset.j; const ok = PR.pick === q.a; PR.done++; if (ok) PR.ok++; else PR.miss.push(q.id); record(q, ok); drawP(); lionReact(ok, ok ? pick(CHEER) : `${pick(NUDGE)} The answer is ${L[q.a]}: ${q.o[q.a]}.`); };
 $("pNext").onclick = () => { stopSpeak(); if (PR.i < PR.qs.length - 1) { PR.i++; PR.pick = null; drawP(); } else finishP(); };
 $("pQuit").onclick = () => { stopSpeak(); if (PR.done) finishP(); else { PR = null; mode("practice"); } };
 $("pSay").onclick = () => { const q = byId[PR.qs[PR.i]]; speak(`The answer is ${L[q.a]}, ${q.o[q.a]}. ${q.e}`); };
@@ -181,7 +181,7 @@ function buildExam() { let ids = []; for (const d in EXAM) ids = ids.concat(shuf
 $("eGo").onclick = () => { EX = { qs: buildExam(), ans: {}, flag: {}, cur: 0, end: Date.now() + LIMIT * 1000, done: false }; S.exam = EX; save(); mode("exam"); drawE(); runT(); };
 const left = () => Math.round((EX.end - Date.now()) / 1000);
 function runT() { clearInterval(tick); tick = setInterval(() => { if (!EX || EX.done) return clearInterval(tick); const s = left(); $("eTimer").textContent = fmt(s); $("eTimer").classList.toggle("low", s <= 600); if (s <= 0) finishE(); }, 1000); }
-function drawE() {
+function drawE() { lionDock();
   const id = EX.qs[EX.cur], q = byId[id], n = Object.keys(EX.ans).length;
   $("ePos").textContent = `${EX.cur + 1} of 90 · ${n} answered`; $("eTimer").textContent = fmt(left());
   $("eQ").textContent = q.q;
@@ -203,7 +203,7 @@ function finishE() {
   for (const id of EX.qs) { const q = byId[id], a = EX.ans[id], r = a === q.a; st[q.d][r ? 0 : 1]++; if (r) ok++; else miss.push(id); record(q, r); }
   EX.miss = miss; EX.st = st; EX.ok = ok; EX.used = Math.min(LIMIT, LIMIT - left());
   addAttempt({ when: stamp(), label: "Mock exam", total: 90, correct: ok });
-  delete S.exam; save(); showExamResult();
+  delete S.exam; save(); showExamResult(); lionDock(); lionMood(EX.ok / 90 >= 0.75 ? "happy" : "encourage", 4000); lionText(EX.ok / 90 >= 0.75 ? `${Math.round(EX.ok / 90 * 100)}%! That's passing territory. So proud of you.` : `${Math.round(EX.ok / 90 * 100)}%. Every mock exam shows us what to study. Let's review your misses together.`, 7000);
 }
 function showExamResult() {
   mode("exam");
@@ -263,7 +263,7 @@ function drawDQ() {
   $("dqExp").innerHTML = ans ? `<span class="${DQ.pick === it.a ? "" : "err"}">${esc(it.c[0])} = ${esc(it.c[1])} · ${esc(it.c[2])} · ${esc(it.c[3])}</span>` : "";
   $("dqNext").disabled = !ans; $("dqNext").textContent = DQ.i === DQ.items.length - 1 ? "New round" : "Next →";
 }
-$("dqOpts").onclick = (e) => { const b = e.target.closest(".opt"); if (!b || DQ.pick !== null) return; const it = DQ.items[DQ.i]; DQ.pick = +b.dataset.j; const ok = DQ.pick === it.a; if (ok) DQ.ok++; const s = S.dq[it.c[0]] || [0, 0]; s[ok ? 0 : 1]++; S.dq[it.c[0]] = s; save(); drawDQ(); };
+$("dqOpts").onclick = (e) => { const b = e.target.closest(".opt"); if (!b || DQ.pick !== null) return; const it = DQ.items[DQ.i]; DQ.pick = +b.dataset.j; const ok = DQ.pick === it.a; if (ok) DQ.ok++; lionMood(ok ? "happy" : "encourage"); lionText(ok ? pick(CHEER) : `${it.c[0]} is ${it.c[1]}. You'll get it next time.`, 3500); const s = S.dq[it.c[0]] || [0, 0]; s[ok ? 0 : 1]++; S.dq[it.c[0]] = s; save(); drawDQ(); };
 $("dqNext").onclick = () => { if (DQ.i < DQ.items.length - 1) { DQ.i++; DQ.pick = null; drawDQ(); } else { addAttempt({ when: stamp(), label: "Drug quiz", total: DQ.items.length, correct: DQ.ok }); newDrugQuiz(); } };
 
 /* ================= voice: free natural AI voice (Kokoro, on-device) + iPhone voice ================= */
@@ -309,9 +309,9 @@ function saySystem(text, id) {
     if (!synth) { res(); return; }
     const chunks = chunkText(text), v = pickVoice(); let started = false; utts.length = 0;
     chunks.forEach((c, i) => { const u = new SpeechSynthesisUtterance(c); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-US"; u.rate = +S.set.rate || 1;
-      u.onstart = () => { started = true; };
-      u.onerror = (e) => { if (e.error !== "interrupted" && e.error !== "canceled") voiceMsg("Voice error: " + e.error + ". Turn off silent mode and raise the volume."); if (i === chunks.length - 1) res(); };
-      if (i === chunks.length - 1) u.onend = res; utts.push(u); });
+      u.onstart = () => { started = true; setTalking(true); lionText(c); };
+      u.onerror = (e) => { if (e.error !== "interrupted" && e.error !== "canceled") voiceMsg("Voice error: " + e.error + ". Turn off silent mode and raise the volume."); if (i === chunks.length - 1) { setTalking(false); res(); } };
+      if (i === chunks.length - 1) u.onend = () => { setTalking(false); res(); }; utts.push(u); });
     try { synth.resume(); } catch (e) {}
     utts.forEach((u) => synth.speak(u));
     setTimeout(() => { if (!started && id === runId) voiceMsg("No sound? Turn off silent mode (bell icon) and raise the volume."); }, 3000);
@@ -326,11 +326,11 @@ async function sayAI(text, id) {
   const gen = (c) => kokoro.generate(c, { voice, speed }).then((a) => URL.createObjectURL(a.toBlob()));
   let next = gen(chunks[0]);
   for (let i = 0; i < chunks.length; i++) {
-    setNow("🎙 Preparing voice…");
+    setNow("🎙 Preparing voice…"); lionMood("think", 0);
     const t0 = Date.now(); const url = await next; if (id !== runId) { URL.revokeObjectURL(url); return; }
     S.set.kSpeed = Math.round((Date.now() - t0) / 100) / 10; 
     if (i + 1 < chunks.length) next = gen(chunks[i + 1]);
-    setNow("🔊 Speaking…");
+    setNow("🔊 Speaking…"); lionMood(null); lionText(chunks[i]);
     await playUrl(url); URL.revokeObjectURL(url);
     if (id !== runId) return;
   }
@@ -357,7 +357,7 @@ async function runQueue(items, btn) {
   if (id === runId) doneSpeak();
 }
 function speak(text, btn) { return runQueue([{ say: text }], btn); }
-function doneSpeak() { speaking = false; if (speakBtn) speakBtn.textContent = speakBtnLabel || "▶ Listen"; speakBtn = null; $("nowBar").classList.add("hide"); }
+function doneSpeak() { speaking = false; setTalking(false); if (S.set.lion) { clearTimeout(bubbleT); bubbleT = setTimeout(() => { if (!speaking) $("lionBubble").classList.add("hide"); }, 2500); } if (speakBtn) speakBtn.textContent = speakBtnLabel || "▶ Listen"; speakBtn = null; $("nowBar").classList.add("hide"); }
 function stopSpeak() {
   runId++;
   if (synth && (synth.speaking || synth.pending)) synth.cancel();
@@ -391,6 +391,21 @@ function coachLesson(lesson, btn) {
   return runQueue(items, btn);
 }
 
+
+/* ================= Lion coach ================= */
+const LIONS = () => [$("lionDock"), $("lionBig")].filter(Boolean);
+let moodT = null, bubbleT = null, curView = "home";
+function setTalking(on) { LIONS().forEach((el) => el.classList.toggle("talking", on)); }
+function lionMood(m, ms = 2600) { clearTimeout(moodT); LIONS().forEach((el) => { el.classList.remove("mood-happy", "mood-think", "mood-encourage", "mood-wow"); if (m) el.classList.add("mood-" + m); }); if (m && ms) moodT = setTimeout(() => lionMood(null), ms); }
+function lionText(t, ms) { clearTimeout(bubbleT); if (!S.set.lion || !t) { $("lionBubble").classList.add("hide"); return; } $("lionText").textContent = t.length > 260 ? t.slice(0, 257) + "…" : t; $("lionBubble").classList.toggle("hide", curView === "tutor"); if (ms) bubbleT = setTimeout(() => { if (!speaking) $("lionBubble").classList.add("hide"); }, ms); }
+function lionDock() { const exam = curView === "practice" && EX && !EX.done && !$("eRun").classList.contains("hide"); $("lionDock").classList.toggle("hide", !S.set.lion || ["tutor", "settings"].includes(curView) || exam); }
+const MOTIVATE = () => { const n = S.set.name ? " " + S.set.name : ""; return [`You're doing great${n}. Every question makes you stronger.`, `Small steps every day${n}. That's how you pass the PTCE.`, `I believe in you${n}. Let's knock out ten questions.`, `Roar! Pharmacy techs are the backbone of the pharmacy.`, `Mistakes are how we learn${n}. Keep going.`, `Ten minutes of flashcards today means one less worry on exam day.`]; };
+function lionReact(ok, line) { lionMood(ok ? "happy" : "encourage"); lionText(line, 4500); if (S.set.coachTalk) speak(line); }
+$("lionBtn").onclick = () => { if (speaking) { stopSpeak(); return; } const line = pick(MOTIVATE()); lionMood("wow", 1500); lionText(line, 5000); if (S.set.coachTalk) speak(line); };
+$("lionBubble").onclick = () => { if (!speaking) $("lionBubble").classList.add("hide"); };
+player.addEventListener("playing", () => { if (!player.src.startsWith(SILENT)) setTalking(true); });
+["pause", "ended", "error"].forEach((e) => player.addEventListener(e, () => setTalking(false)));
+
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false;
 $("mic").onclick = () => {
@@ -402,7 +417,7 @@ $("mic").onclick = () => {
   const base = $("askIn").value ? $("askIn").value + " " : "";
   rec.onresult = (e) => { let t = ""; for (const r of e.results) t += r[0].transcript; $("askIn").value = base + t; grow(); };
   rec.onerror = (e) => { alertTip(e.error === "not-allowed" ? "Microphone or speech recognition is blocked. Allow it in Settings → Safari, or use the 🎤 on your keyboard." : "Voice input didn't work this time. You can also tap the text box and use the 🎤 on your keyboard."); };
-  rec.onend = () => { listening = false; $("mic").classList.remove("on"); if (S.set.autoSend && $("askIn").value.trim()) $("ask").requestSubmit(); };
+  rec.onend = () => { listening = false; $("mic").classList.remove("on"); if (S.set.autoSend !== false && $("askIn").value.trim()) $("ask").requestSubmit(); };
   try { rec.start(); listening = true; $("mic").classList.add("on"); $("micTip").classList.add("hide"); } catch (e) { alertTip("Voice input isn't available right now. Use the 🎤 on your keyboard."); }
 };
 
@@ -431,11 +446,11 @@ function renderTutor() {
   if (e === "off") aiState("AI: off", "gray");
   else if (e === "ollama") aiState(S.set.url ? "AI: home computer" : "AI: not set up", S.set.url ? "" : "gray");
   else aiState(webEngine ? "AI: on this iPhone" : "AI: on this iPhone (tap to load)", webEngine ? "ok" : "");
-  const needSetup = e === "off" || (e === "ollama" && !S.set.url);
+  const needSetup = (e === "off" || (e === "ollama" && !S.set.url)) && !S.chat.length;
   $("aiSetup").classList.toggle("hide", !needSetup);
-  if (needSetup) $("aiSetup").innerHTML = `<h2>Set up your free AI teacher</h2><p>Choose one in <b>Settings</b>:</p><ul><li><b>Home computer (Ollama):</b> a free AI on your Windows PC. Best answers. Your PC must be on.</li><li><b>On this iPhone:</b> a small free AI that runs inside the app after a one-time download. Works anywhere, simpler answers.</li></ul><p class="muted small">Lessons, practice, exams and flashcards all work without AI.</p><button class="primary" id="goSet">Open settings</button>`;
+  if (needSetup) $("aiSetup").innerHTML = `<h2>Set up your free AI teacher</h2><p>Choose one in <b>Settings</b>:</p><ul><li><b>Home computer (Ollama):</b> a free AI on your Windows PC. Best answers. Your PC must be on.</li><li><b>On this iPhone:</b> a small free AI that runs inside the app after a one-time download. Works anywhere, simpler answers.</li></ul><p class="muted small">You can already ask me questions: I answer from your lessons, drugs and practice questions, and I say the answer out loud. The AI teacher adds full conversations.</p><button class="primary" id="goSet">Open settings</button>`;
   const g = $("goSet"); if (g) g.onclick = () => view("settings");
-  $("autoSpeak").checked = !!S.set.auto;
+  $("autoSpeak").checked = !!S.set.auto; $("lionHeroName").textContent = coachName();
   drawChat();
 }
 $("autoSpeak").onchange = () => { S.set.auto = $("autoSpeak").checked; unlockSpeech(); save(); };
@@ -443,7 +458,7 @@ function drawChat() {
   $("chat").innerHTML = (S.chat.length ? "" : `<div class="msg ai">Hi${S.set.name ? " " + esc(S.set.name) : ""}. I'm ${esc(coachName())}, your PTCB coach. Ask me anything about the PTCE, or tap a button below to start a lesson or a quiz.</div>`) +
     S.chat.map((m, i) => `<div class="msg ${m.role === "user" ? "me" : "ai"}">${esc(m.content)}${m.role === "assistant" ? `<br><button class="say" data-i="${i}">🔊 Listen</button>` : ""}</div>`).join("");
 }
-$("chat").onclick = (e) => { const b = e.target.closest(".say"); if (b) speak(S.chat[+b.dataset.i].content); };
+$("chat").onclick = (e) => { const b = e.target.closest(".say"); if (b) { const m = S.chat[+b.dataset.i]; speak(m.say || m.content); } };
 $("aiState").onclick = () => { if (S.set.engine === "webllm" && !webEngine) loadWeb().catch(() => {}); };
 $("chips").onclick = (e) => { const b = e.target.closest("button"); if (b) { $("askIn").value = b.dataset.p; $("ask").requestSubmit(); } };
 const grow = () => { const t = $("askIn"); t.style.height = "auto"; t.style.height = Math.min(120, t.scrollHeight) + "px"; };
@@ -451,11 +466,12 @@ $("askIn").addEventListener("input", grow);
 $("ask").onsubmit = async (e) => {
   e.preventDefault(); unlockSpeech();
   const text = $("askIn").value.trim(); if (!text || busy) return;
-  if (S.set.engine === "off" || (S.set.engine === "ollama" && !S.set.url)) { view("settings"); return; }
+  const noAI = S.set.engine === "off" || (S.set.engine === "ollama" && !S.set.url);
   $("askIn").value = ""; grow(); stopSpeak();
   S.chat.push({ role: "user", content: text }); S.chat = S.chat.slice(-40); save(); drawChat();
   const bubble = document.createElement("div"); bubble.className = "msg ai"; bubble.textContent = "…"; $("chat").appendChild(bubble); bubble.scrollIntoView({ block: "end" });
-  busy = true; $("send").disabled = true;
+  if (noAI) { answerOffline(text, bubble); return; }
+  busy = true; $("send").disabled = true; lionMood("think", 0);
   const msgs = [{ role: "system", content: SYSTEM() }, ...S.chat.slice(-12)];
   let out = "";
   try {
@@ -464,11 +480,22 @@ $("ask").onsubmit = async (e) => {
     out = out.trim() || "(No answer. Try asking again.)";
     S.chat.push({ role: "assistant", content: out }); S.chat = S.chat.slice(-40); save(); drawChat();
     $("chat").lastElementChild.scrollIntoView({ block: "end" });
-    if (S.set.auto) speak(out);
+    lionMood("happy", 1500); if (S.set.auto) speak(out);
   } catch (err) {
-    bubble.textContent = aiError(err); S.chat.pop(); save();
+    const off = offlineAnswer(text);
+    if (off) { const msg = off + "\n\n(" + aiError(err).split(". ")[0] + ", so I answered from your lessons.)"; S.chat.push({ role: "assistant", content: msg, say: off }); save(); drawChat(); $("chat").lastElementChild.scrollIntoView({ block: "end" }); lionMood("happy", 1500); if (S.set.auto) speak(off); }
+    else { bubble.textContent = aiError(err); S.chat.pop(); save(); lionMood("encourage"); }
   } finally { busy = false; $("send").disabled = false; }
 };
+function answerOffline(text, bubble) {
+  lionMood("think", 700);
+  const off = offlineAnswer(text);
+  const say = off || "Good question. I couldn't find that in my lesson notes. Try asking with a drug name or a topic, like DAW codes, DEA forms or alligation. For full conversations, connect the free AI teacher in Settings.";
+  setTimeout(() => {
+    S.chat.push({ role: "assistant", content: say + (off ? "\n\n(from your lessons)" : ""), say }); S.chat = S.chat.slice(-40); save(); drawChat();
+    $("chat").lastElementChild.scrollIntoView({ block: "end" }); lionMood(off ? "happy" : "encourage", 1800); if (S.set.auto) speak(say);
+  }, 500);
+}
 function aiError(err) {
   if (S.set.engine === "ollama") return "I couldn't reach your home computer. Check that it's on and awake, Ollama is running, and Tailscale is connected on this iPhone. Then try again. (" + (err && err.message ? err.message : "network error") + ")";
   return "The on-iPhone AI couldn't run: " + (err && err.message ? err.message : "unknown error") + ". Try the smaller model in Settings, or close other apps and try again.";
@@ -503,8 +530,40 @@ async function chatWeb(messages, onTok) {
   for await (const ch of stream) { const t = ch.choices[0]?.delta?.content; if (t) onTok(t); }
 }
 
+
+/* ================= offline answers (no AI needed) ================= */
+const STOP = new Set("a an the is are was were be to of and or in on for with what whats what's how why when which who does do did can could should would i me my you your it its this that these those about tell explain please mean means meaning difference between vs versus give list".split(" "));
+const toks = (t) => (t.toLowerCase().match(/[a-z0-9]+(?:-[a-z0-9]+)?/g) || []).filter((w) => !STOP.has(w) && w.length > 1);
+let IDX = null;
+function buildIdx() {
+  IDX = [];
+  for (const l of LESSONS) for (const sec of l.body.split(/\n(?=## )/)) { const head = (sec.match(/^## (.+)/) || [, l.title])[1]; const ls = sec.split("\n").slice(1).map((x) => x.trim()).filter(Boolean); IDX.push({ kind: "lesson", title: `Lesson ${l.n}, ${head.replace(/^\d+\.\s*/, "")}`, head: toks(head), lines: ls.filter((x, i) => !(x.startsWith("|") && !(ls[i - 1] || "").startsWith("|"))), t: toks(head + " " + sec) }); }
+  for (const c of CARDS) IDX.push({ kind: "drug", c, t: toks(c.join(" ")) });
+  for (const q of B) IDX.push({ kind: "q", q, t: toks(q.q + " " + q.o[q.a] + " " + q.e) });
+}
+function offlineAnswer(question) {
+  if (!IDX) buildIdx();
+  const qt = toks(question); if (!qt.length) return null;
+  const qs = new Set(qt);
+  const lower = question.toLowerCase();
+  const drug = CARDS.find((c) => { const names = [c[0], ...c[1].replace(/[()]/g, "").split(/,\s*/)].map((x) => x.toLowerCase().trim()).filter((x) => x.length > 3); return names.some((n) => new RegExp("\\b" + n.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") + "\\b").test(lower)); });
+  const parts = [];
+  if (drug) parts.push(`${drug[0]} has the brand name ${drug[1].replace(/[()]/g, "")}. It's ${/^[aeiou]/i.test(drug[2]) ? "an" : "a"} ${drug[2].replace(/^[A-Z][a-z]/, (m) => m.toLowerCase())}, used for ${drug[3].replace(/^[A-Z][a-z]/, (m) => m.toLowerCase())}.`);
+  let best = null, bs = 0;
+  for (const it of IDX) { if (it.kind === "drug") continue; let sc = 0; for (const w of new Set(it.t)) if (qs.has(w)) sc += it.kind === "lesson" ? 1.3 : 1; if (it.head) for (const w of it.head) if (qs.has(w)) sc += 2; if (sc > bs) { bs = sc; best = it; } }
+  if (best && bs >= (drug ? 2 : 1)) {
+    if (best.kind === "lesson") {
+      const lines = best.lines.map((x) => ({ x, s: toks(x).filter((w) => qs.has(w)).length })).filter((o) => o.s > 0 && !/^\|\s*-/.test(o.x)).sort((a, b) => b.s - a.s).slice(0, 3).map((o) => plain(o.x));
+      const use = lines.length ? lines : best.lines.slice(0, 4).map((x) => plain(x));
+      if (use.length) parts.push(`From ${best.title}: ${use.join(" ")}`);
+    } else if (!drug) { parts.push(`Here's a related exam point: ${best.q.q} The answer is ${best.q.o[best.q.a]}. ${best.q.e}`); }
+  }
+  return parts.length ? parts.join(" ") : null;
+}
+
 /* ================= settings ================= */
 function renderSettings() {
+  $("sLion").checked = !!S.set.lion; $("sCoachTalk").checked = !!S.set.coachTalk;
   $("sName").value = S.set.name || ""; $("sAbout").value = S.set.about || ""; $("sCoach").value = S.set.coach || ""; $("sCoach").placeholder = S.set.name ? S.set.name + "'s Assistant" : "Your name's Assistant";
   $("sVType").value = S.set.vtype || "sys"; $("sKVoice").innerHTML = KVOICES.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join(""); $("sKVoice").value = S.set.kvoice || "af_heart";
   $("sAIV").classList.toggle("hide", $("sVType").value !== "ai"); $("sSysV").classList.toggle("hide", $("sVType").value === "ai");
@@ -517,6 +576,8 @@ function renderSettings() {
   $("sVoiceMsg").textContent = synth ? (voices.length ? voices.length + " English voices found on this device." : "Voices are still loading. Tap Test voice.") : "This browser has no built-in voice.";
   $("sPinMsg").textContent = S.pin ? "A PIN is set." : "No PIN set.";
 }
+$("sLion").onchange = () => { S.set.lion = $("sLion").checked; save(); lionDock(); };
+$("sCoachTalk").onchange = () => { S.set.coachTalk = $("sCoachTalk").checked; save(); };
 $("sCoach").onchange = () => { S.set.coach = $("sCoach").value.trim().slice(0, 40); save(); };
 $("sVType").onchange = () => { S.set.vtype = $("sVType").value; save(); renderSettings(); if (S.set.vtype === "ai" && S.set.kReady) loadKokoro().catch(() => {}); };
 $("sKVoice").onchange = () => { S.set.kvoice = $("sKVoice").value; save(); };
@@ -567,3 +628,5 @@ renderHome(); availInfo();
 if (S.set.vtype === "ai" && S.set.kReady) setTimeout(() => loadKokoro().catch(() => {}), 1500);
 setTimeout(() => { $("splash").classList.add("gone"); setTimeout(() => $("splash").remove(), 500); }, 600);
 if (S.pin) showLock();
+lionDock();
+setTimeout(() => { const d = new Date().toDateString(); if (S.set.lion && S.greet !== d) { S.greet = d; save(); const n = S.set.name ? " " + S.set.name : ""; const next = LESSONS.find((l) => !S.lessons.includes(l.id)); lionMood("wow", 1600); lionText(`Hi${n}! I'm ${coachName()}. ${next ? "Ready for lesson " + next.n + "? Tap 🎧 Audio coach and I'll teach you." : "Let's practice your weak areas today."} Tap me anytime for a boost.`, 9000); } }, 1300);
