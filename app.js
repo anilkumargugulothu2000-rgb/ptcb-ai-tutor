@@ -17,9 +17,10 @@ const fmt = (s) => { s = Math.max(0, s); return Math.floor(s / 3600) + ":" + Str
 const stamp = () => { const d = new Date(); return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); };
 
 /* ================= storage (this iPhone only) ================= */
-const DEF = () => ({ v: 1, q: {}, known: [], dq: {}, lessons: [], R: [], chat: [], set: { name: "", about: "", coach: "", lion: true, coachTalk: true, vtype: "sys", kvoice: "af_heart", kReady: false, engine: "ollama", url: "", model: "llama3.2:3b", web: "Llama-3.2-1B-Instruct", voice: "", rate: 0.95, auto: true, autoSend: true }, pin: null });
+const DEF = () => ({ v: 1, q: {}, known: [], dq: {}, lessons: [], R: [], chat: [], set: { name: "", about: "", coach: "", lion: true, coachTalk: true, look: "golden", stage: "sun", pvoice: "en_US-hfc_female-medium", stt: "auto", talk: false, vtype: "piper", kvoice: "af_heart", kReady: false, engine: "ollama", url: "", model: "llama3.2:3b", web: "Llama-3.2-1B-Instruct", voice: "", rate: 0.95, auto: true, autoSend: true }, pin: null });
 let S = DEF();
 try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1) S = { ...DEF(), ...s, set: { ...DEF().set, ...(s.set || {}) } }; } catch (e) {}
+if (!S.set.mig2) { if (S.set.vtype === "sys") S.set.vtype = "piper"; S.set.mig2 = 1; }
 let saveT = null;
 function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("Couldn't save. Storage may be full."); } }, 300); }
 function saveNow() { clearTimeout(saveT); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
@@ -291,6 +292,21 @@ async function loadKokoro() {
   try { return await kLoading; } catch (e) { kLoading = null; kMsg("Couldn't load the AI voice: " + (e && e.message ? e.message : e) + ". Using the iPhone voice for now."); throw e; }
 }
 const useAI = () => S.set.vtype === "ai";
+const PIPER_LIB = "https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1/+esm";
+const PVOICES = [["en_US-hfc_female-medium", "Hope · warm, friendly (US female)"], ["en_US-amy-medium", "Amy · clear, bright (US female)"], ["en_US-lessac-medium", "Lessac · calm, natural (US female)"], ["en_US-ryan-medium", "Ryan · friendly (US male)"], ["en_US-joe-medium", "Joe · relaxed (US male)"]];
+let piper = null, pLoading = null;
+function pMsg(t) { const el = $("sPMsg"); if (el) el.textContent = t; }
+async function loadPiper() {
+  if (pLoading) return pLoading;
+  pLoading = (async () => {
+    const tts = await import(PIPER_LIB);
+    const v = S.set.pvoice || PVOICES[0][0];
+    let have = []; try { have = await tts.stored(); } catch (e) {}
+    if (!have.includes(v)) { setNow("⬇️ Downloading natural voice (one time)…"); await tts.download(v, (pr) => { const t = pr && pr.total ? `Downloading voice… ${Math.round(pr.loaded / 1048576)} of ${Math.round(pr.total / 1048576)} MB` : "Downloading voice…"; pMsg(t); setNow("⬇️ " + t); }); }
+    piper = tts; S.set.pReady = true; save(); pMsg("Natural voice ready."); return tts;
+  })();
+  try { return await pLoading; } catch (e) { pLoading = null; pMsg("Couldn't load the natural voice: " + (e && e.message ? e.message : e) + ". Using the iPhone voice for now."); throw e; }
+}
 // One audio element, unlocked by the first tap, so iPhone lets later speech play.
 const player = new Audio(); player.preload = "auto";
 const SILENT = (() => { const n = 1600, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
@@ -317,28 +333,33 @@ function saySystem(text, id) {
     setTimeout(() => { if (!started && id === runId) voiceMsg("No sound? Turn off silent mode (bell icon) and raise the volume."); }, 3000);
   });
 }
-function playUrl(url) { return new Promise((res) => { player.onended = res; player.onerror = res; player.src = url; player.play().catch(() => { voiceMsg("Tap the play button again to allow sound."); res(); }); }); }
-async function sayAI(text, id) {
-  // First chunk is one short sentence so speech starts as soon as possible; later chunks are generated while earlier ones play.
+function playUrl(url, rate = 1) { return new Promise((res) => { player.onended = res; player.onerror = res; player.src = url; player.defaultPlaybackRate = rate; player.playbackRate = rate; player.play().catch(() => { voiceMsg("Tap the play button again to allow sound."); res(); }); }); }
+async function sayNeural(text, id, kind) {
   const all = chunkText(text, 260), first = chunkText(all[0] || text, 90);
   const chunks = [first[0], ...first.slice(1), ...all.slice(1)].filter(Boolean);
-  const voice = S.set.kvoice || "af_heart", speed = +S.set.rate || 1;
-  const gen = (c) => kokoro.generate(c, { voice, speed }).then((a) => URL.createObjectURL(a.toBlob()));
+  const gen = kind === "piper"
+    ? (c) => piper.predict({ text: c, voiceId: S.set.pvoice || PVOICES[0][0] }).then((blob) => URL.createObjectURL(blob))
+    : (c) => kokoro.generate(c, { voice: S.set.kvoice || "af_heart", speed: +S.set.rate || 1 }).then((a) => URL.createObjectURL(a.toBlob()));
+  const rate = kind === "piper" ? (+S.set.rate || 1) : 1;
   let next = gen(chunks[0]);
   for (let i = 0; i < chunks.length; i++) {
     setNow("🎙 Preparing voice…"); lionMood("think", 0);
-    const t0 = Date.now(); const url = await next; if (id !== runId) { URL.revokeObjectURL(url); return; }
-    S.set.kSpeed = Math.round((Date.now() - t0) / 100) / 10; 
+    const url = await next; if (id !== runId) { URL.revokeObjectURL(url); return; }
     if (i + 1 < chunks.length) next = gen(chunks[i + 1]);
     setNow("🔊 Speaking…"); lionMood(null); lionText(chunks[i]);
-    await playUrl(url); URL.revokeObjectURL(url);
+    await playUrl(url, rate); URL.revokeObjectURL(url);
     if (id !== runId) return;
   }
 }
 async function sayOne(text, id) {
-  if (useAI()) {
+  const kind = S.set.vtype;
+  if (kind === "piper") {
+    if (!piper) { try { await loadPiper(); } catch (e) { return saySystem(text, id); } if (id !== runId) return; }
+    try { return await sayNeural(text, id, "piper"); } catch (e) { voiceMsg("Natural voice had a problem, so I used the iPhone voice for this part."); return saySystem(text, id); }
+  }
+  if (kind === "ai") {
     if (!kokoro) { setNow("Loading AI voice…"); try { await loadKokoro(); } catch (e) { return saySystem(text, id); } if (id !== runId) return; }
-    try { return await sayAI(text, id); } catch (e) { voiceMsg("AI voice had a problem, so I switched to the iPhone voice for this part."); return saySystem(text, id); }
+    try { return await sayNeural(text, id, "ai"); } catch (e) { voiceMsg("AI voice had a problem, so I switched to the iPhone voice for this part."); return saySystem(text, id); }
   }
   return saySystem(text, id);
 }
@@ -393,6 +414,7 @@ function coachLesson(lesson, btn) {
 
 
 /* ================= Lion coach ================= */
+function applyLook() { const b = document.body; b.className = b.className.replace(/\b(look|stage)-\S+/g, "").trim(); b.classList.add("look-" + (S.set.look || "golden"), "stage-" + (S.set.stage || "sun")); }
 const LIONS = () => [$("lionDock"), $("lionBig")].filter(Boolean);
 let moodT = null, bubbleT = null, curView = "home";
 function setTalking(on) { LIONS().forEach((el) => el.classList.toggle("talking", on)); }
@@ -407,19 +429,94 @@ player.addEventListener("playing", () => { if (!player.src.startsWith(SILENT)) s
 ["pause", "ended", "error"].forEach((e) => player.addEventListener(e, () => setTalking(false)));
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, listening = false;
-$("mic").onclick = () => {
-  unlockSpeech();
-  if (!SR) { alertTip("Voice typing: tap the text box, then tap the 🎤 on your iPhone keyboard and speak."); $("askIn").focus(); return; }
-  if (listening) { rec.stop(); return; }
-  stopSpeak();
-  rec = new SR(); rec.lang = "en-US"; rec.interimResults = true; rec.continuous = false;
-  const base = $("askIn").value ? $("askIn").value + " " : "";
-  rec.onresult = (e) => { let t = ""; for (const r of e.results) t += r[0].transcript; $("askIn").value = base + t; grow(); };
-  rec.onerror = (e) => { alertTip(e.error === "not-allowed" ? "Microphone or speech recognition is blocked. Allow it in Settings → Safari, or use the 🎤 on your keyboard." : "Voice input didn't work this time. You can also tap the text box and use the 🎤 on your keyboard."); };
-  rec.onend = () => { listening = false; $("mic").classList.remove("on"); if (S.set.autoSend !== false && $("askIn").value.trim()) $("ask").requestSubmit(); };
-  try { rec.start(); listening = true; $("mic").classList.add("on"); $("micTip").classList.add("hide"); } catch (e) { alertTip("Voice input isn't available right now. Use the 🎤 on your keyboard."); }
-};
+const ASR_LIB = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/+esm";
+let rec = null, listening = false, asr = null, asrLoading = null, actx = null, stopRec = null;
+function listenState(t) { const el = $("listenState"); if (!el) return; el.textContent = t || ""; el.classList.toggle("hide", !t); }
+function micOn(on) { listening = on; $("mic").classList.toggle("listening", on); if (on) lionMood("wow", 0); else lionMood(null); }
+async function loadASR() {
+  if (asr) return asr; if (asrLoading) return asrLoading;
+  asrLoading = (async () => {
+    listenState("⬇️ Getting the voice listener ready (one-time download, about 40 MB)…"); $("sSTTMsg") && ($("sSTTMsg").textContent = "Downloading the on-iPhone listener…");
+    const { pipeline } = await import(ASR_LIB);
+    const seen = {};
+    asr = await pipeline("automatic-speech-recognition", "Xenova/whisper-tiny.en", { dtype: "q8", progress_callback: (p) => { if (p && p.status === "progress" && p.total) { seen[p.file] = [p.loaded, p.total]; let x = 0, y = 0; for (const k in seen) { x += seen[k][0]; y += seen[k][1]; } listenState(`⬇️ Voice listener: ${Math.round(x / 1048576)} of ${Math.round(y / 1048576)} MB`); } } });
+    S.set.asrReady = true; save(); $("sSTTMsg") && ($("sSTTMsg").textContent = "On-iPhone listener ready."); listenState(""); return asr;
+  })();
+  try { return await asrLoading; } catch (e) { asrLoading = null; listenState("Couldn't load the voice listener. Use the 🎤 on your keyboard instead."); throw e; }
+}
+async function toPCM16k(blob) {
+  const decoded = await actx.decodeAudioData(await blob.arrayBuffer());
+  const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(decoded.duration * 16000)), 16000);
+  const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
+  return (await off.startRendering()).getChannelData(0);
+}
+async function listenWhisper(auto) {
+  actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+  try { await actx.resume(); } catch (e) {}
+  if (!asr) { const ld = loadASR(); if (!auto) listenState("Getting ready… you can start talking in a moment."); await ld; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch (e) { listenState("Microphone is blocked. Allow it in iPhone Settings → Safari → Microphone, or use the 🎤 on your keyboard."); return; }
+  const mr = new MediaRecorder(stream), parts = [];
+  mr.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
+  const an = actx.createAnalyser(); an.fftSize = 1024; const srcN = actx.createMediaStreamSource(stream); srcN.connect(an);
+  const buf = new Float32Array(an.fftSize); let heard = false, quietSince = 0; const t0 = Date.now();
+  micOn(true); listenState("🎙 Listening… ask your question"); lionText("I'm listening…");
+  const done = new Promise((res) => { mr.onstop = res; });
+  let finished = false;
+  const finish = () => { if (finished) return; finished = true; clearInterval(iv); try { mr.state !== "inactive" && mr.stop(); } catch (e) {} };
+  stopRec = finish;
+  const iv = setInterval(() => {
+    an.getFloatTimeDomainData(buf); let sum = 0; for (const v of buf) sum += v * v; const rms = Math.sqrt(sum / buf.length);
+    const now = Date.now();
+    if (rms > 0.025) { heard = true; quietSince = 0; } else if (heard) { quietSince = quietSince || now; if (now - quietSince > 1400) finish(); }
+    if (!heard && now - t0 > 7000) finish();
+    if (now - t0 > 20000) finish();
+  }, 100);
+  mr.start();
+  await done;
+  stream.getTracks().forEach((t) => t.stop()); try { srcN.disconnect(); } catch (e) {}
+  micOn(false); stopRec = null;
+  if (!heard) { listenState("I didn't hear anything. Tap 🎤 and try again."); lionText("I didn't catch that. Tap the mic and try again.", 4000); return; }
+  listenState("✍️ Understanding…"); lionMood("think", 0);
+  try {
+    const pcm = await toPCM16k(new Blob(parts, { type: mr.mimeType || "audio/mp4" }));
+    const out = await asr(pcm); const text = (out && out.text ? out.text : "").trim();
+    listenState("");
+    if (!text || /^\[.*\]$/.test(text)) { lionText("Sorry, I couldn't make that out. Try again a little closer to the phone.", 4000); return; }
+    $("askIn").value = text; grow(); $("ask").requestSubmit();
+  } catch (e) { listenState("Couldn't understand the recording. Try again, or use the 🎤 on your keyboard."); }
+}
+function listenSafari() {
+  return new Promise((resolve) => {
+    let gotText = false, failed = false;
+    try {
+      rec = new SR(); rec.lang = "en-US"; rec.interimResults = true; rec.continuous = false;
+      const base = $("askIn").value ? $("askIn").value + " " : "";
+      rec.onresult = (e) => { let t = ""; for (const r of e.results) t += r[0].transcript; $("askIn").value = base + t; grow(); gotText = true; };
+      rec.onerror = (e) => { failed = e.error !== "no-speech" && e.error !== "aborted"; };
+      rec.onend = () => { micOn(false); listenState(""); if (gotText && $("askIn").value.trim()) { $("ask").requestSubmit(); resolve("ok"); } else resolve(failed ? "fail" : "silent"); };
+      rec.start(); micOn(true); listenState("🎙 Listening… ask your question"); lionText("I'm listening…");
+    } catch (e) { micOn(false); resolve("fail"); }
+  });
+}
+async function startListening(auto) {
+  if (listening) { if (stopRec) stopRec(); else if (rec) rec.stop(); return; }
+  stopSpeak(); $("micTip").classList.add("hide");
+  const mode = S.set.stt || "auto";
+  const useSafari = SR && (mode === "safari" || (mode === "auto" && !S.set.srFailed && !auto));
+  if (useSafari) {
+    const r = await listenSafari();
+    if (r === "fail" && mode === "auto") { S.set.srFailed = true; save(); listenState("Switching to the on-iPhone listener…"); return listenWhisper(auto); }
+    if (r === "silent") listenState("I didn't hear anything. Tap 🎤 and try again.");
+    return;
+  }
+  if (!window.MediaRecorder || !navigator.mediaDevices) { alertTip("Voice input isn't available here. Tap the text box and use the 🎤 on your keyboard."); $("askIn").focus(); return; }
+  return listenWhisper(auto);
+}
+$("mic").onclick = () => { unlockSpeech(); startListening(false); };
+$("talkMode").onchange = () => { S.set.talk = $("talkMode").checked; if (S.set.talk) { S.set.auto = true; $("autoSpeak").checked = true; } save(); unlockSpeech(); if (S.set.talk) { lionText("Talk mode is on. Ask me anything, and after I answer I'll listen again.", 5000); startListening(false); } };
+function afterAnswer() { if (S.set.talk && curView === "tutor" && !listening) setTimeout(() => { if (!speaking && !busy) startListening(true); }, 500); }
 
 /* ================= AI teacher (free: Ollama or in-browser WebLLM) ================= */
 const SYSTEM = () => {
@@ -450,7 +547,7 @@ function renderTutor() {
   $("aiSetup").classList.toggle("hide", !needSetup);
   if (needSetup) $("aiSetup").innerHTML = `<h2>Set up your free AI teacher</h2><p>Choose one in <b>Settings</b>:</p><ul><li><b>Home computer (Ollama):</b> a free AI on your Windows PC. Best answers. Your PC must be on.</li><li><b>On this iPhone:</b> a small free AI that runs inside the app after a one-time download. Works anywhere, simpler answers.</li></ul><p class="muted small">You can already ask me questions: I answer from your lessons, drugs and practice questions, and I say the answer out loud. The AI teacher adds full conversations.</p><button class="primary" id="goSet">Open settings</button>`;
   const g = $("goSet"); if (g) g.onclick = () => view("settings");
-  $("autoSpeak").checked = !!S.set.auto; $("lionHeroName").textContent = coachName();
+  $("autoSpeak").checked = !!S.set.auto; $("talkMode").checked = !!S.set.talk; $("lionHeroName").textContent = coachName();
   drawChat();
 }
 $("autoSpeak").onchange = () => { S.set.auto = $("autoSpeak").checked; unlockSpeech(); save(); };
@@ -480,10 +577,10 @@ $("ask").onsubmit = async (e) => {
     out = out.trim() || "(No answer. Try asking again.)";
     S.chat.push({ role: "assistant", content: out }); S.chat = S.chat.slice(-40); save(); drawChat();
     $("chat").lastElementChild.scrollIntoView({ block: "end" });
-    lionMood("happy", 1500); if (S.set.auto) speak(out);
+    lionMood("happy", 1500); if (S.set.auto) speak(out).then(afterAnswer); else afterAnswer();
   } catch (err) {
     const off = offlineAnswer(text);
-    if (off) { const msg = off + "\n\n(" + aiError(err).split(". ")[0] + ", so I answered from your lessons.)"; S.chat.push({ role: "assistant", content: msg, say: off }); save(); drawChat(); $("chat").lastElementChild.scrollIntoView({ block: "end" }); lionMood("happy", 1500); if (S.set.auto) speak(off); }
+    if (off) { const msg = off + "\n\n(" + aiError(err).split(". ")[0] + ", so I answered from your lessons.)"; S.chat.push({ role: "assistant", content: msg, say: off }); save(); drawChat(); $("chat").lastElementChild.scrollIntoView({ block: "end" }); lionMood("happy", 1500); if (S.set.auto) speak(off).then(afterAnswer); else afterAnswer(); }
     else { bubble.textContent = aiError(err); S.chat.pop(); save(); lionMood("encourage"); }
   } finally { busy = false; $("send").disabled = false; }
 };
@@ -493,7 +590,7 @@ function answerOffline(text, bubble) {
   const say = off || "Good question. I couldn't find that in my lesson notes. Try asking with a drug name or a topic, like DAW codes, DEA forms or alligation. For full conversations, connect the free AI teacher in Settings.";
   setTimeout(() => {
     S.chat.push({ role: "assistant", content: say + (off ? "\n\n(from your lessons)" : ""), say }); S.chat = S.chat.slice(-40); save(); drawChat();
-    $("chat").lastElementChild.scrollIntoView({ block: "end" }); lionMood(off ? "happy" : "encourage", 1800); if (S.set.auto) speak(say);
+    $("chat").lastElementChild.scrollIntoView({ block: "end" }); lionMood(off ? "happy" : "encourage", 1800); if (S.set.auto) speak(say).then(afterAnswer); else afterAnswer();
   }, 500);
 }
 function aiError(err) {
@@ -563,10 +660,15 @@ function offlineAnswer(question) {
 
 /* ================= settings ================= */
 function renderSettings() {
+  $("sLook").value = S.set.look || "golden"; $("sStage").value = S.set.stage || "sun"; $("sSTT").value = S.set.stt || "auto";
+  $("sPVoice").innerHTML = PVOICES.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join(""); $("sPVoice").value = S.set.pvoice || PVOICES[0][0];
+  $("sPiperV").classList.toggle("hide", (S.set.vtype || "piper") !== "piper");
+  if (piper) pMsg("Natural voice ready."); else if (!pLoading) pMsg(S.set.pReady ? "Downloaded. It loads when the lion speaks." : "Not downloaded yet. Use Wi-Fi: about 60 MB, one time only.");
+  $("sSTTMsg").textContent = asr ? "On-iPhone listener ready." : (S.set.asrReady ? "On-iPhone listener downloaded." : "");
   $("sLion").checked = !!S.set.lion; $("sCoachTalk").checked = !!S.set.coachTalk;
   $("sName").value = S.set.name || ""; $("sAbout").value = S.set.about || ""; $("sCoach").value = S.set.coach || ""; $("sCoach").placeholder = S.set.name ? S.set.name + "'s Assistant" : "Your name's Assistant";
-  $("sVType").value = S.set.vtype || "sys"; $("sKVoice").innerHTML = KVOICES.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join(""); $("sKVoice").value = S.set.kvoice || "af_heart";
-  $("sAIV").classList.toggle("hide", $("sVType").value !== "ai"); $("sSysV").classList.toggle("hide", $("sVType").value === "ai");
+  $("sVType").value = S.set.vtype || "piper"; $("sKVoice").innerHTML = KVOICES.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join(""); $("sKVoice").value = S.set.kvoice || "af_heart";
+  $("sAIV").classList.toggle("hide", $("sVType").value !== "ai"); $("sSysV").classList.toggle("hide", $("sVType").value !== "sys");
   if (kokoro) kMsg("AI voice ready."); else if (!kLoading) kMsg(S.set.kReady ? "Downloaded. It loads when you play something." : "Not downloaded yet. Use Wi-Fi: about 90 MB, one time only.");
   $("sEngine").value = S.set.engine; $("sUrl").value = S.set.url; $("sModel").value = S.set.model; $("sWebModel").value = S.set.web; $("sRate").value = S.set.rate;
   $("sOllama").classList.toggle("hide", S.set.engine !== "ollama"); $("sWeb").classList.toggle("hide", S.set.engine !== "webllm");
@@ -579,7 +681,13 @@ function renderSettings() {
 $("sLion").onchange = () => { S.set.lion = $("sLion").checked; save(); lionDock(); };
 $("sCoachTalk").onchange = () => { S.set.coachTalk = $("sCoachTalk").checked; save(); };
 $("sCoach").onchange = () => { S.set.coach = $("sCoach").value.trim().slice(0, 40); save(); };
-$("sVType").onchange = () => { S.set.vtype = $("sVType").value; save(); renderSettings(); if (S.set.vtype === "ai" && S.set.kReady) loadKokoro().catch(() => {}); };
+$("sVType").onchange = () => { S.set.vtype = $("sVType").value; save(); renderSettings(); if (S.set.vtype === "ai" && S.set.kReady) loadKokoro().catch(() => {}); if (S.set.vtype === "piper") loadPiper().catch(() => {}); };
+$("sLook").onchange = () => { S.set.look = $("sLook").value; save(); applyLook(); lionMood("happy", 1500); };
+$("sStage").onchange = () => { S.set.stage = $("sStage").value; save(); applyLook(); };
+$("sSTT").onchange = () => { S.set.stt = $("sSTT").value; S.set.srFailed = false; save(); if (S.set.stt === "whisper") loadASR().catch(() => {}); };
+$("sPVoice").onchange = () => { S.set.pvoice = $("sPVoice").value; pLoading = null; piper = null; save(); renderSettings(); };
+$("sPLoad").onclick = () => { S.set.vtype = "piper"; save(); renderSettings(); loadPiper().then(() => pMsg("Natural voice ready. Tap ▶ Test voice.")).catch(() => {}); };
+$("sChime").onclick = () => { const a = new Audio("chime.wav"); a.play().then(() => voiceMsg("Did you hear a chime? If yes, your speaker works. Pick a Natural voice and tap ▶ Test voice.")).catch(() => voiceMsg("The iPhone blocked the sound. Raise the volume and try again.")); };
 $("sKVoice").onchange = () => { S.set.kvoice = $("sKVoice").value; save(); };
 $("sKLoad").onclick = () => { S.set.vtype = "ai"; save(); renderSettings(); loadKokoro().then(() => { kMsg("AI voice ready. Tap ▶ Test voice."); }).catch(() => {}); };
 $("sName").onchange = () => { S.set.name = $("sName").value.trim().slice(0, 40); save(); };
@@ -587,7 +695,7 @@ $("sAbout").onchange = () => { S.set.about = $("sAbout").value.trim().slice(0, 3
 $("sEngine").onchange = () => { S.set.engine = $("sEngine").value; save(); renderSettings(); };
 $("sVoice").onchange = () => { S.set.voice = $("sVoice").value; save(); };
 $("sRate").onchange = () => { S.set.rate = +$("sRate").value; save(); };
-$("sVoiceTest").onclick = () => { loadVoices(); const t0 = Date.now(); const p = speak(`Hi${S.set.name ? " " + S.set.name : ""}. I'm ${coachName()}. Let's make today count. Quick one for you: metformin's brand name is Glucophage, and it's a biguanide for type 2 diabetes. You've got this.`); if (useAI()) { const iv = setInterval(() => { if (!$("nowText").textContent.includes("Preparing")) { clearInterval(iv); kMsg("AI voice started speaking after " + Math.round((Date.now() - t0) / 1000) + " seconds."); } }, 250); setTimeout(() => clearInterval(iv), 120000); } };
+$("sVoiceTest").onclick = () => { loadVoices(); const t0 = Date.now(); const p = speak(`Hi${S.set.name ? " " + S.set.name : ""}. I'm ${coachName()}. Let's make today count. Quick one for you: metformin's brand name is Glucophage, and it's a biguanide for type 2 diabetes. You've got this.`); if (S.set.vtype !== "sys") { const iv = setInterval(() => { if (!$("nowText").textContent.includes("Preparing")) { clearInterval(iv); const m = "Started speaking after " + Math.round((Date.now() - t0) / 1000) + " seconds."; kMsg(m); pMsg(m); } }, 250); setTimeout(() => clearInterval(iv), 120000); } };
 $("sTest").onclick = async () => {
   S.set.url = $("sUrl").value.trim(); S.set.model = $("sModel").value.trim() || "llama3.2:3b"; S.set.web = $("sWebModel").value; save();
   const m = $("sTestMsg"); m.className = "small"; m.textContent = "Testing…";
@@ -626,6 +734,8 @@ $("sReset").onclick = () => { if (!resetArm) { resetArm = true; $("sResetMsg").t
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {});
 renderHome(); availInfo();
 if (S.set.vtype === "ai" && S.set.kReady) setTimeout(() => loadKokoro().catch(() => {}), 1500);
+if (S.set.vtype === "piper" && S.set.pReady) setTimeout(() => loadPiper().catch(() => {}), 1200);
+applyLook();
 setTimeout(() => { $("splash").classList.add("gone"); setTimeout(() => $("splash").remove(), 500); }, 600);
 if (S.pin) showLock();
 lionDock();
