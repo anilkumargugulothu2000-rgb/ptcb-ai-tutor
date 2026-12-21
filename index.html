@@ -53,7 +53,7 @@
     <p class="kicker">Overall accuracy</p>
     <div class="big" id="hAcc">–</div>
     <p id="hInfo" class="muted">Answer some questions to see your progress.</p>
-    <div class="btns"><button class="primary" id="hWeak">Practice weak areas</button><button id="hExam">Mock exam</button></div>
+    <div class="btns"><button class="primary" id="hCoach">🎧 Audio coach</button><button id="hWeak">Practice weak areas</button><button id="hExam">Mock exam</button></div>
   </div>
   <div class="card"><h2>By PTCE domain</h2><div class="dom" id="hDom"></div></div>
   <div class="card"><h2>Today's plan</h2><ol id="hPlan" class="plan"></ol></div>
@@ -64,7 +64,7 @@
 <section id="v-learn" class="view hide">
   <div id="lList"></div>
   <div id="lRead" class="hide">
-    <div class="row"><button id="lBack">← Lessons</button><button id="lSpeak" class="primary">▶ Listen</button></div>
+    <div class="row"><button id="lBack">← Lessons</button><button id="lRead2">▶ Read aloud</button><button id="lSpeak" class="primary">🎧 Coach me</button></div>
     <article id="lBody" class="lesson"></article>
     <div class="btns"><button class="primary" id="lQuiz">Quiz me on this</button><button id="lAsk">Ask the AI teacher</button><button id="lDone">Mark complete ✓</button></div>
   </div>
@@ -172,6 +172,7 @@
     <h2>About you</h2>
     <p class="muted small">Optional. Saved only on this iPhone, so the AI teacher can personalize lessons.</p>
     <label>First name <input id="sName" type="text" maxlength="40" autocomplete="given-name"></label>
+    <label>Assistant name <input id="sCoach" type="text" maxlength="40"></label>
     <label>Background <input id="sAbout" type="text" maxlength="300" placeholder="e.g. pharmacy degree, working as a pharmacy technician"></label>
   </div>
   <div class="card">
@@ -201,11 +202,20 @@
   </div>
   <div class="card">
     <h2>Voice</h2>
-    <label>Teacher voice <select id="sVoice"></select></label>
+    <label>Voice type
+      <select id="sVType"><option value="ai">Natural AI voice (free, on your iPhone)</option><option value="sys">iPhone built-in voice</option></select></label>
+    <div id="sAIV">
+      <label>AI voice <select id="sKVoice"></select></label>
+      <button id="sKLoad" class="primary">Download AI voice (about 90 MB, once)</button>
+      <p id="sKMsg" class="small muted"></p>
+      <p class="muted small">Free and open-source (Kokoro). Runs on your iPhone, so nothing is sent anywhere. Use Wi-Fi for the download.</p>
+    </div>
+    <div id="sSysV"><label>iPhone voice <select id="sVoice"></select></label>
+      <p class="muted small">Tip: in iPhone Settings → Accessibility → Spoken Content → Voices → English, download an "Enhanced" or "Premium" voice (for example Ava or Zoe) for a nicer sound.</p></div>
     <label>Speed <input id="sRate" type="range" min="0.7" max="1.3" step="0.05" value="1"></label>
     <button id="sVoiceTest">▶ Test voice</button>
     <p id="sVoiceMsg" class="small muted"></p>
-    <p class="muted small">If you hear nothing: turn off silent mode, turn up the volume, and check Settings → Accessibility → Spoken Content → Voices to download an English voice.</p>
+    <p class="muted small">No sound? Turn off silent mode and raise the volume.</p>
   </div>
   <div class="card">
     <h2>Privacy lock</h2>
@@ -230,6 +240,7 @@
 </section>
 </main>
 
+<div id="nowBar" class="hide"><span id="nowText"></span><button id="nowStop">■ Stop</button></div>
 <nav id="tabs">
   <button data-v="home" class="on"><span>⌂</span>Home</button>
   <button data-v="learn"><span>📖</span>Learn</button>
