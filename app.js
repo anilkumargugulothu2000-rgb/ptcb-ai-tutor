@@ -402,7 +402,20 @@ function saySystem(text, id) {
     setTimeout(() => { if (!started && id === runId) voiceMsg("No sound? Turn off silent mode (bell icon) and raise the volume."); }, 3000);
   });
 }
-function playUrl(url, rate = 1) { return new Promise((res) => { player.onended = res; player.onerror = res; player.src = url; player.defaultPlaybackRate = rate; player.playbackRate = rate; player.play().catch(() => { voiceMsg("Tap the play button again to allow sound."); res(); }); }); }
+function playUrl(url, rate = 1) {
+  return new Promise((res) => {
+    player.onended = res; player.onerror = res; player.src = url; player.defaultPlaybackRate = rate; player.playbackRate = rate;
+    player.play().catch((err) => {
+      if (err && err.name === "NotAllowedError") {
+        // The iPhone blocked sound (no recent tap). Pause and wait for a tap instead of skipping ahead.
+        setNow("🔈 Tap Resume so the lion can talk"); $("nowResume").classList.remove("hide"); lionText("Tap Resume so I can keep teaching.");
+        resumeFn = () => { $("nowResume").classList.add("hide"); player.play().catch(() => res()); };
+        abortFn = res;
+      } else { voiceMsg("Sound problem: " + (err && err.message ? err.message : err)); res(); }
+    });
+  });
+}
+let resumeFn = null, abortFn = null;
 function speechChunks(text) { const all = chunkText(text, 220), first = chunkText(all[0] || text, 60); return [first[0], ...first.slice(1), ...all.slice(1)].filter(Boolean); }
 async function sayNeural(text, id, kind) {
   const chunks = speechChunks(text);
@@ -449,12 +462,13 @@ async function runQueue(items, btn) {
 function speak(text, btn) { return runQueue([{ say: text }], btn); }
 function doneSpeak() { speaking = false; setTalking(false); if (S.set.lion) { clearTimeout(bubbleT); bubbleT = setTimeout(() => { if (!speaking) $("lionBubble").classList.add("hide"); }, 2500); } if (speakBtn) speakBtn.textContent = speakBtnLabel || "▶ Listen"; speakBtn = null; $("nowBar").classList.add("hide"); }
 function stopSpeak() {
-  runId++;
+  runId++; if (abortFn) { const f = abortFn; abortFn = null; resumeFn = null; $("nowResume").classList.add("hide"); f(); }
   if (synth && (synth.speaking || synth.pending)) synth.cancel();
   try { player.pause(); } catch (e) {} const f = player.onended; player.onended = null; if (f) f();
   doneSpeak();
 }
-$("nowStop").onclick = stopSpeak;
+$("nowStop").onclick = () => { if (abortFn) { const f = abortFn; abortFn = null; resumeFn = null; f(); } $("nowResume").classList.add("hide"); if (typeof CO !== "undefined" && CO) stopCoach(false); else stopSpeak(); };
+$("nowResume").onclick = () => { unlockSpeech(); const f = resumeFn; resumeFn = null; abortFn = null; if (f) f(); };
 function voiceMsg(t) { const el = $("sVoiceMsg"); if (el) el.textContent = t; if (t && !$("v-tutor").classList.contains("hide")) alertTip(t); }
 function alertTip(t) { $("micTip").textContent = t; $("micTip").classList.remove("hide"); }
 const coachName = () => S.set.coach || (S.set.name ? S.set.name + "'s Assistant" : "your study coach");
