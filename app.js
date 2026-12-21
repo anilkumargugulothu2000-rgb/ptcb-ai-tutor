@@ -423,7 +423,22 @@ function lionText(t, ms) { clearTimeout(bubbleT); if (!S.set.lion || !t) { $("li
 function lionDock() { const exam = curView === "practice" && EX && !EX.done && !$("eRun").classList.contains("hide"); $("lionDock").classList.toggle("hide", !S.set.lion || ["tutor", "settings"].includes(curView) || exam); }
 const MOTIVATE = () => { const n = S.set.name ? " " + S.set.name : ""; return [`You're doing great${n}. Every question makes you stronger.`, `Small steps every day${n}. That's how you pass the PTCE.`, `I believe in you${n}. Let's knock out ten questions.`, `Roar! Pharmacy techs are the backbone of the pharmacy.`, `Mistakes are how we learn${n}. Keep going.`, `Ten minutes of flashcards today means one less worry on exam day.`]; };
 function lionReact(ok, line) { lionMood(ok ? "happy" : "encourage"); lionText(line, 4500); if (S.set.coachTalk) speak(line); }
-$("lionBtn").onclick = () => { if (speaking) { stopSpeak(); return; } const line = pick(MOTIVATE()); lionMood("wow", 1500); lionText(line, 5000); if (S.set.coachTalk) speak(line); };
+/* drag the lion anywhere; a short tap still works as a tap */
+let dragInfo = null, justDragged = false;
+function placeDock(x, y) {
+  const d = $("lionDock"), w = 96, h = 96, vw = innerWidth, vh = innerHeight;
+  x = Math.min(Math.max(4, x), vw - w - 4); y = Math.min(Math.max(60, y), vh - h - 70);
+  d.style.left = x + "px"; d.style.top = y + "px"; d.style.right = "auto"; d.style.bottom = "auto";
+  d.classList.toggle("flip", x + w / 2 < vw / 2); d.classList.toggle("below", y < vh * 0.35);
+}
+function restoreDock() { const p = S.set.lionPos; if (p) placeDock(p[0] * innerWidth, p[1] * innerHeight); }
+$("lionBtn").addEventListener("pointerdown", (e) => { const r = $("lionDock").getBoundingClientRect(), b = $("lionBtn").getBoundingClientRect(); dragInfo = { sx: e.clientX, sy: e.clientY, ox: e.clientX - b.left, oy: e.clientY - b.top, moved: false }; try { $("lionBtn").setPointerCapture(e.pointerId); } catch (x) {} });
+$("lionBtn").addEventListener("pointermove", (e) => { if (!dragInfo) return; if (!dragInfo.moved && Math.hypot(e.clientX - dragInfo.sx, e.clientY - dragInfo.sy) < 8) return; dragInfo.moved = true; $("lionDock").classList.add("dragging"); placeDock(e.clientX - dragInfo.ox, e.clientY - dragInfo.oy); });
+$("lionBtn").addEventListener("pointerup", () => { if (dragInfo && dragInfo.moved) { const r = $("lionBtn").getBoundingClientRect(); S.set.lionPos = [r.left / innerWidth, r.top / innerHeight]; save(); justDragged = true; setTimeout(() => (justDragged = false), 50); } $("lionDock").classList.remove("dragging"); dragInfo = null; });
+$("lionBtn").addEventListener("pointercancel", () => { dragInfo = null; $("lionDock").classList.remove("dragging"); });
+addEventListener("resize", restoreDock);
+restoreDock();
+$("lionBtn").onclick = () => { if (justDragged) return; if (speaking) { stopSpeak(); return; } const line = pick(MOTIVATE()); lionMood("wow", 1500); lionText(line, 5000); if (S.set.coachTalk) speak(line); };
 $("lionBubble").onclick = () => { if (!speaking) $("lionBubble").classList.add("hide"); };
 player.addEventListener("playing", () => { if (!player.src.startsWith(SILENT)) setTalking(true); });
 ["pause", "ended", "error"].forEach((e) => player.addEventListener(e, () => setTalking(false)));
@@ -689,6 +704,7 @@ $("sLion").onchange = () => { S.set.lion = $("sLion").checked; save(); lionDock(
 $("sCoachTalk").onchange = () => { S.set.coachTalk = $("sCoachTalk").checked; save(); };
 $("sCoach").onchange = () => { S.set.coach = $("sCoach").value.trim().slice(0, 40); save(); };
 $("sVType").onchange = () => { S.set.vtype = $("sVType").value; save(); renderSettings(); if (S.set.vtype === "ai" && S.set.kReady) loadKokoro().catch(() => {}); if (S.set.vtype === "piper") loadPiper().catch(() => {}); };
+$("sLionReset").onclick = () => { delete S.set.lionPos; save(); const d = $("lionDock"); d.style.left = d.style.top = d.style.right = d.style.bottom = ""; d.classList.remove("flip", "below"); };
 $("sLook").onchange = () => { S.set.look = $("sLook").value; save(); applyLook(); lionMood("happy", 1500); };
 $("sStage").onchange = () => { S.set.stage = $("sStage").value; save(); applyLook(); };
 $("sSTT").onchange = () => { S.set.stt = $("sSTT").value; S.set.srFailed = false; save(); if (S.set.stt === "whisper") loadASR().catch(() => {}); };

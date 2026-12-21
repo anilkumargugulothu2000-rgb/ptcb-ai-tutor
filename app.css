@@ -178,3 +178,10 @@ body[data-view=tutor] #nowBar{bottom:calc(136px + var(--bot));right:8px}
 
 .bigmic{margin-top:6px;background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700;border-radius:999px;padding:8px 22px}
 .bigmic.listening{background:var(--bad);border-color:var(--bad);animation:pulse 1s infinite}
+
+.lion-btn{touch-action:none;cursor:grab}
+.lion-dock.dragging .lion-btn{cursor:grabbing;transform:scale(1.08)}
+.lion-dock.flip{flex-direction:row-reverse}
+.lion-dock.flip .lion-bubble{border-radius:18px 18px 18px 4px}
+.lion-dock.below{align-items:flex-start}
+.lion-dock.below .lion-bubble{margin-bottom:0!important;margin-top:70px}
