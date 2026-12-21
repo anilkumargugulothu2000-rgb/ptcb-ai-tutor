@@ -319,12 +319,18 @@ function saySystem(text, id) {
 }
 function playUrl(url) { return new Promise((res) => { player.onended = res; player.onerror = res; player.src = url; player.play().catch(() => { voiceMsg("Tap the play button again to allow sound."); res(); }); }); }
 async function sayAI(text, id) {
-  const chunks = chunkText(text, 260), voice = S.set.kvoice || "af_heart", speed = +S.set.rate || 1;
+  // First chunk is one short sentence so speech starts as soon as possible; later chunks are generated while earlier ones play.
+  const all = chunkText(text, 260), first = chunkText(all[0] || text, 90);
+  const chunks = [first[0], ...first.slice(1), ...all.slice(1)].filter(Boolean);
+  const voice = S.set.kvoice || "af_heart", speed = +S.set.rate || 1;
   const gen = (c) => kokoro.generate(c, { voice, speed }).then((a) => URL.createObjectURL(a.toBlob()));
   let next = gen(chunks[0]);
   for (let i = 0; i < chunks.length; i++) {
-    const url = await next; if (id !== runId) { URL.revokeObjectURL(url); return; }
+    setNow("🎙 Preparing voice…");
+    const t0 = Date.now(); const url = await next; if (id !== runId) { URL.revokeObjectURL(url); return; }
+    S.set.kSpeed = Math.round((Date.now() - t0) / 100) / 10; 
     if (i + 1 < chunks.length) next = gen(chunks[i + 1]);
+    setNow("🔊 Speaking…");
     await playUrl(url); URL.revokeObjectURL(url);
     if (id !== runId) return;
   }
@@ -520,7 +526,7 @@ $("sAbout").onchange = () => { S.set.about = $("sAbout").value.trim().slice(0, 3
 $("sEngine").onchange = () => { S.set.engine = $("sEngine").value; save(); renderSettings(); };
 $("sVoice").onchange = () => { S.set.voice = $("sVoice").value; save(); };
 $("sRate").onchange = () => { S.set.rate = +$("sRate").value; save(); };
-$("sVoiceTest").onclick = () => { loadVoices(); speak(`Hi${S.set.name ? " " + S.set.name : ""}. I'm ${coachName()}. Let's make today count. Quick one for you: metformin's brand name is Glucophage, and it's a biguanide for type 2 diabetes. You've got this.`); };
+$("sVoiceTest").onclick = () => { loadVoices(); const t0 = Date.now(); const p = speak(`Hi${S.set.name ? " " + S.set.name : ""}. I'm ${coachName()}. Let's make today count. Quick one for you: metformin's brand name is Glucophage, and it's a biguanide for type 2 diabetes. You've got this.`); if (useAI()) { const iv = setInterval(() => { if (!$("nowText").textContent.includes("Preparing")) { clearInterval(iv); kMsg("AI voice started speaking after " + Math.round((Date.now() - t0) / 1000) + " seconds."); } }, 250); setTimeout(() => clearInterval(iv), 120000); } };
 $("sTest").onclick = async () => {
   S.set.url = $("sUrl").value.trim(); S.set.model = $("sModel").value.trim() || "llama3.2:3b"; S.set.web = $("sWebModel").value; save();
   const m = $("sTestMsg"); m.className = "small"; m.textContent = "Testing…";
