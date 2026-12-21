@@ -441,7 +441,7 @@ function coachLesson(lesson, btn) {
   const secs = lesson.body.split(/\n(?=## )/).map((x) => x.trim()).filter(Boolean);
   const items = [{ status: `🎧 Lesson ${lesson.n}`, say: `Hi${nm}. I'm ${coachName()}. Today we're learning ${lesson.title}. Get comfortable and just listen.` }];
   secs.forEach((sec) => { const head = (sec.match(/^## (.+)/) || [, ""])[1]; items.push({ status: "🎧 " + (head || lesson.title), say: plain(sec) }); });
-  items.push({ status: "🎉 Lesson complete", say: `That's the end of lesson ${lesson.n}${nm}. ${pick(CHEER)}` });
+  items.push({ status: "🎉 Lesson complete", say: `That's the end of lesson ${lesson.n}${nm}. ${pick(["Great job staying focused.", "You're one step closer to passing the PTCE.", "Nice work today. Take a short break and come back stronger.", "Well done. You're building real exam confidence."])}` });
   if (!S.lessons.includes(lesson.id)) { S.lessons.push(lesson.id); save(); }
   return runQueue(items, btn);
 }
