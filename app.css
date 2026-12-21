@@ -27,7 +27,7 @@ header#top h1{font-size:22px;margin:0;color:#fff}
 .icon{min-width:44px;padding:6px 10px;font-size:20px;line-height:1}
 #gear{background:transparent;border:0;color:#fff;font-size:24px}
 
-main{max-width:720px;margin:0 auto;padding:14px 14px calc(96px + var(--bot))}
+main{max-width:720px;margin:0 auto;padding:14px 14px calc(150px + var(--bot))}
 .view>*+*{margin-top:14px}
 .card{background:var(--soft);border:1px solid var(--line);border-radius:18px;padding:16px}
 .hero{background:var(--sky);color:#fff;border-radius:20px;padding:18px}
@@ -133,9 +133,9 @@ nav#tabs button.on{color:var(--sky)}
 .mood-encourage .lion .bl{transform:rotate(10deg) translateY(2px)}.mood-encourage .lion .br{transform:rotate(-10deg) translateY(2px)}
 .mood-wow .lion .open{transform:scaleY(.8)}.mood-wow .lion .closed{opacity:0}
 .lion .bl,.lion .br{transform-box:fill-box;transform-origin:center;transition:transform .25s}
-.lion-dock{position:fixed;right:10px;bottom:calc(74px + var(--bot));z-index:12;display:flex;align-items:flex-end;gap:6px;pointer-events:none}
-.lion-btn{pointer-events:auto;width:86px;height:86px;padding:0;border:0;background:transparent;box-shadow:0 4px 12px rgba(0,0,0,.22);border-radius:50%}
-.lion-bubble{pointer-events:auto;margin-bottom:64px!important;max-width:min(62vw,300px);background:var(--bg);color:var(--ink);border:2px solid var(--skyl);border-radius:18px 18px 4px 18px;padding:10px 12px;font-size:15px;line-height:1.35;box-shadow:0 4px 14px rgba(0,0,0,.15);margin-bottom:46px;max-height:40vh;overflow:auto}
+.lion-dock{position:fixed;right:6px;top:44%;z-index:12;display:flex;align-items:flex-end;gap:6px;pointer-events:none}
+.lion-btn{pointer-events:auto;width:72px;height:72px;padding:0;border:0;background:transparent;box-shadow:0 4px 12px rgba(0,0,0,.22);border-radius:50%}
+.lion-bubble{pointer-events:auto;margin-bottom:0!important;max-width:min(62vw,300px);background:var(--bg);color:var(--ink);border:2px solid var(--skyl);border-radius:18px 18px 4px 18px;padding:10px 12px;font-size:15px;line-height:1.35;box-shadow:0 4px 14px rgba(0,0,0,.15);margin-bottom:46px;max-height:40vh;overflow:auto}
 .lion-hero{display:grid;justify-items:center;margin:-4px 0 2px}
 .lion-big{width:130px;height:130px}
 .lion-name{margin:0;font-weight:700;color:var(--sky)}
@@ -193,3 +193,10 @@ body[data-view=tutor] #nowBar{bottom:calc(136px + var(--bot));right:8px}
 .coachbar .row{margin-top:4px}.coachbar button{border-color:#fff;background:transparent;color:#fff;min-height:40px}
 .coachbar .primary{background:var(--acc);border-color:var(--acc);margin-left:0}
 .lesson h2.now{background:#fff3c4;color:#10223a;border-radius:8px;padding:2px 6px;margin-left:-6px;box-shadow:0 0 0 3px var(--acc)}
+
+/* default (not dragged) dock sits mid-right; bubble opens to its left, above the buttons */
+.lion-dock:not(.below){align-items:center}
+
+/* On study screens the lion never blocks taps: touches pass through to the buttons underneath */
+body[data-view=learn] .lion-dock *,body[data-view=practice] .lion-dock *,body[data-view=drugs] .lion-dock *{pointer-events:none!important}
+body[data-view=learn] .lion-dock,body[data-view=practice] .lion-dock,body[data-view=drugs] .lion-dock{opacity:.92}

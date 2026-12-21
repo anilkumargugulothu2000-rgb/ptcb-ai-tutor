@@ -518,7 +518,7 @@ function lionReact(ok, line) { lionMood(ok ? "happy" : "encourage"); lionText(li
 /* drag the lion anywhere; a short tap still works as a tap */
 let dragInfo = null, justDragged = false;
 function placeDock(x, y) {
-  const d = $("lionDock"), w = 96, h = 96, vw = innerWidth, vh = innerHeight;
+  const d = $("lionDock"), w = 80, h = 80, vw = innerWidth, vh = innerHeight;
   x = Math.min(Math.max(4, x), vw - w - 4); y = Math.min(Math.max(60, y), vh - h - 70);
   d.style.left = x + "px"; d.style.top = y + "px"; d.style.right = "auto"; d.style.bottom = "auto";
   d.classList.toggle("flip", x + w / 2 < vw / 2); d.classList.toggle("below", y < vh * 0.35);
