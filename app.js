@@ -436,21 +436,12 @@ const CHEER = ["Nice work.", "You've got this.", "Great focus.", "That's exactly
 const NUDGE = ["No worries, this one trips up a lot of people.", "Good try. Let's lock this in.", "That's okay. Now you'll remember it."];
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 function coachLesson(lesson, btn) {
+  // Teaching only: no questions during coaching. Quizzes stay on the "Quiz me on this" button.
   const nm = S.set.name ? ", " + S.set.name : "";
-  const secs = lesson.body.split(/\n(?=## )/).map((s) => s.trim()).filter(Boolean);
-  const qs = shuffle(pool(lesson.quiz)).slice(0, Math.min(4, Math.ceil(secs.length / 2)));
-  const items = [{ status: `🎧 Lesson ${lesson.n}`, say: `Hi${nm}. I'm ${coachName()}. Today we're learning ${lesson.title}. Get comfortable, and listen for the key points. I'll stop now and then to check you've got it.` }];
-  secs.forEach((sec, i) => {
-    const head = (sec.match(/^## (.+)/) || [, ""])[1];
-    items.push({ status: "🎧 " + (head || lesson.title), say: plain(sec) });
-    if (i % 2 === 1 && qs.length) {
-      const q = qs.shift();
-      items.push({ status: "❓ Quick check: think of your answer", say: `Quick check. ${q.q} ${q.o.map((o, j) => L[j] + ". " + o).join(". ")}. Take a moment.` });
-      items.push({ status: "⏳ Thinking time…", pause: 6 });
-      items.push({ status: "✅ Answer", say: `The answer is ${L[q.a]}, ${q.o[q.a]}. ${q.e} ${pick(CHEER)}` });
-    }
-  });
-  items.push({ status: "🎉 Lesson complete", say: `That's the end of lesson ${lesson.n}${nm}. ${pick(CHEER)} When you're ready, tap Quiz me on this to lock it in.` });
+  const secs = lesson.body.split(/\n(?=## )/).map((x) => x.trim()).filter(Boolean);
+  const items = [{ status: `🎧 Lesson ${lesson.n}`, say: `Hi${nm}. I'm ${coachName()}. Today we're learning ${lesson.title}. Get comfortable and just listen.` }];
+  secs.forEach((sec) => { const head = (sec.match(/^## (.+)/) || [, ""])[1]; items.push({ status: "🎧 " + (head || lesson.title), say: plain(sec) }); });
+  items.push({ status: "🎉 Lesson complete", say: `That's the end of lesson ${lesson.n}${nm}. ${pick(CHEER)}` });
   if (!S.lessons.includes(lesson.id)) { S.lessons.push(lesson.id); save(); }
   return runQueue(items, btn);
 }
