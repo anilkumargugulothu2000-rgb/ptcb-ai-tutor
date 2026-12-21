@@ -685,7 +685,7 @@ function renderSettings() {
   $("sLook").value = S.set.look || "golden"; $("sStage").value = S.set.stage || "sun"; $("sSTT").value = S.set.stt || "auto";
   $("sPVoice").innerHTML = PVOICES.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join(""); $("sPVoice").value = S.set.pvoice || PVOICES[0][0];
   $("sPiperV").classList.toggle("hide", (S.set.vtype || "piper") !== "piper");
-  if (piper) pMsg("Natural voice ready."); else if (!pLoading) pMsg(S.set.pReady ? "Downloaded. It loads when the lion speaks." : "Not downloaded yet. Use Wi-Fi: about 60 MB, one time only.");
+  if (piper) pMsg("Natural voice ready."); else if (!pLoading) pMsg(S.set.pReady ? "Downloaded. It loads when the lion speaks." : "Not downloaded yet. Use Wi-Fi: 60 MB (medium) or 115 MB (high quality), one time only.");
   $("sSTTMsg").textContent = asr ? "On-iPhone listener ready." : (S.set.asrReady ? "On-iPhone listener downloaded." : "");
   $("sLion").checked = !!S.set.lion; $("sCoachTalk").checked = !!S.set.coachTalk;
   $("sName").value = S.set.name || ""; $("sAbout").value = S.set.about || ""; $("sCoach").value = S.set.coach || ""; $("sCoach").placeholder = S.set.name ? S.set.name + "'s Assistant" : "Your name's Assistant";
