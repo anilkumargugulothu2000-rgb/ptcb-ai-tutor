@@ -1,7 +1,7 @@
 // PTCB AI Tutor - free, private, on-device study app.
-import BANK from "./data/bank.js";
-import LESSONS from "./data/lessons.js";
-import COACH from "./data/coach.js";
+import BANK from "./data/bank.js?v=23";
+import LESSONS from "./data/lessons.js?v=23";
+import COACH from "./data/coach.js?v=23";
 
 const L = "ABCD";
 const DN = { M: "Medications", S: "Patient Safety and Quality Assurance", O: "Order Entry and Processing", F: "Federal Requirements" };

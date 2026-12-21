@@ -1,7 +1,7 @@
 // PTCB AI Tutor service worker.
 // 1) Offline app shell (network first, cache fallback).
-const CACHE = "ptcb-tutor-v22";
-const SHELL = ["./", "index.html", "app.css", "app.js", "data/bank.js", "data/lessons.js", "data/coach.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "chime.wav"];
+const CACHE = "ptcb-tutor-v23";
+const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "chime.wav"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== "ptcb-tts").map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 function isolate(r) { return r; } // no special headers (shared-memory mode was unstable on iPhone)
