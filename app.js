@@ -269,18 +269,34 @@ const synth = window.speechSynthesis;
 let voices = [], speaking = false, speakBtn = null;
 function loadVoices() { if (!synth) return; voices = synth.getVoices().filter((v) => /^en/i.test(v.lang)); }
 if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
-function pickVoice() { if (!voices.length) loadVoices(); return voices.find((v) => v.voiceURI === S.set.voice) || voices.find((v) => /en-US/i.test(v.lang) && /(Samantha|Ava|Allison|Susan|Zoe|Enhanced|Premium)/i.test(v.name)) || voices.find((v) => /en-US/i.test(v.lang)) || voices[0]; }
+function pickVoice() { if (!S.set.voice) return null; if (!voices.length) loadVoices(); return voices.find((v) => v.voiceURI === S.set.voice) || null; } // Automatic = iPhone system default voice (most reliable)
+const utts = []; // keep references so Safari doesn't drop utterances mid-speech
 function speak(text, btn) {
-  if (!synth) { alertTip("Spoken answers aren't supported in this browser."); return; }
+  if (!synth || typeof SpeechSynthesisUtterance === "undefined") { voiceMsg("Spoken answers aren't supported in this browser."); return; }
+  const restart = synth.speaking || synth.pending;
   stopSpeak();
   const parts = text.replace(/\s+/g, " ").match(/[^.!?]+[.!?]*|.+$/g) || [text];
   const chunks = []; let cur = "";
-  for (const p of parts) { if ((cur + p).length > 220) { if (cur) chunks.push(cur); cur = p; } else cur += p; }
+  for (const p of parts) { if ((cur + p).length > 200) { if (cur) chunks.push(cur); cur = p; } else cur += p; }
   if (cur) chunks.push(cur);
   speaking = true; speakBtn = btn || null; if (speakBtn) speakBtn.textContent = "■ Stop";
-  const v = pickVoice();
-  chunks.forEach((c, i) => { const u = new SpeechSynthesisUtterance(c.trim()); if (v) u.voice = v; u.lang = v ? v.lang : "en-US"; u.rate = +S.set.rate || 1; if (i === chunks.length - 1) u.onend = u.onerror = doneSpeak; synth.speak(u); });
+  const v = pickVoice(); let started = false;
+  utts.length = 0;
+  chunks.forEach((c, i) => {
+    const u = new SpeechSynthesisUtterance(c.trim());
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-US";
+    u.rate = +S.set.rate || 1; u.volume = 1; u.pitch = 1;
+    u.onstart = () => { started = true; voiceMsg(""); };
+    u.onerror = (e) => { if (e.error !== "interrupted" && e.error !== "canceled") voiceMsg("Voice error: " + e.error + ". Check that silent mode is off and the volume is up."); if (i === chunks.length - 1) doneSpeak(); };
+    if (i === chunks.length - 1) u.onend = doneSpeak;
+    utts.push(u);
+  });
+  const go = () => { try { synth.resume(); } catch (e) {} utts.forEach((u) => synth.speak(u)); };
+  // Safari can drop speech queued right after cancel(), so give it a moment only when something was playing.
+  if (restart) setTimeout(go, 120); else go();
+  setTimeout(() => { if (!started && speaking) voiceMsg("No sound yet? Turn off silent mode (bell icon), raise the volume, then tap again. If it still fails, pick a different voice above."); }, 2500);
 }
+function voiceMsg(t) { const el = $("sVoiceMsg"); if (el) el.textContent = t; if (t && !$("v-tutor").classList.contains("hide")) alertTip(t); }
 function doneSpeak() { speaking = false; if (speakBtn) speakBtn.textContent = "▶ Listen"; speakBtn = null; }
 function stopSpeak() { if (synth && (synth.speaking || synth.pending)) synth.cancel(); doneSpeak(); }
 function unlockSpeech() { if (synth && !unlocked) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); unlocked = true; } }
@@ -406,6 +422,7 @@ function renderSettings() {
   loadVoices();
   $("sVoice").innerHTML = `<option value="">Automatic</option>` + voices.map((v) => `<option value="${esc(v.voiceURI)}">${esc(v.name)} (${esc(v.lang)})</option>`).join("");
   $("sVoice").value = S.set.voice || "";
+  $("sVoiceMsg").textContent = synth ? (voices.length ? voices.length + " English voices found on this device." : "Voices are still loading. Tap Test voice.") : "This browser has no built-in voice.";
   $("sPinMsg").textContent = S.pin ? "A PIN is set." : "No PIN set.";
 }
 $("sName").onchange = () => { S.set.name = $("sName").value.trim().slice(0, 40); save(); };
@@ -413,7 +430,7 @@ $("sAbout").onchange = () => { S.set.about = $("sAbout").value.trim().slice(0, 3
 $("sEngine").onchange = () => { S.set.engine = $("sEngine").value; save(); renderSettings(); };
 $("sVoice").onchange = () => { S.set.voice = $("sVoice").value; save(); };
 $("sRate").onchange = () => { S.set.rate = +$("sRate").value; save(); };
-$("sVoiceTest").onclick = () => speak("Hi" + (S.set.name ? " " + S.set.name : "") + ". Metformin's brand name is Glucophage. It's a biguanide used for type 2 diabetes.");
+$("sVoiceTest").onclick = () => { loadVoices(); speak("Hi" + (S.set.name ? " " + S.set.name : "") + ". Metformin's brand name is Glucophage. It's a biguanide used for type 2 diabetes."); };
 $("sTest").onclick = async () => {
   S.set.url = $("sUrl").value.trim(); S.set.model = $("sModel").value.trim() || "llama3.2:3b"; S.set.web = $("sWebModel").value; save();
   const m = $("sTestMsg"); m.className = "small"; m.textContent = "Testing…";
