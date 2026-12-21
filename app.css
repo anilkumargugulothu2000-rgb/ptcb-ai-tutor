@@ -175,3 +175,6 @@ body[data-view=tutor] #nowBar{bottom:calc(136px + var(--bot));right:8px}
 .look-lioness .lion .ears,.look-blacklioness .lion .ears{transform:translate(0,14px) scale(.98)}
 .look-lioness .lion .muzzle,.look-blacklioness .lion .muzzle{transform:scaleY(1.12);transform-origin:100px 132px}
 .look-blacklioness .lion .tufts{stroke:#d9a441;stroke-width:1.2}
+
+.bigmic{margin-top:6px;background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700;border-radius:999px;padding:8px 22px}
+.bigmic.listening{background:var(--bad);border-color:var(--bad);animation:pulse 1s infinite}

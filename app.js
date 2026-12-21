@@ -273,7 +273,7 @@ let voices = [], speaking = false, speakBtn = null, speakBtnLabel = "", runId = 
 function loadVoices() { if (!synth) return; voices = synth.getVoices().filter((v) => /^en/i.test(v.lang)); }
 if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
 function pickVoice() { if (!S.set.voice) return null; if (!voices.length) loadVoices(); return voices.find((v) => v.voiceURI === S.set.voice) || null; }
-const KVOICES = [["af_heart", "Heart · warm, friendly (US female)"], ["af_bella", "Bella · bright, upbeat (US female)"], ["af_nicole", "Nicole · soft, calm (US female)"], ["am_michael", "Michael · calm, clear (US male)"], ["am_fenrir", "Fenrir · deep, confident (US male)"], ["bf_emma", "Emma · gentle (British female)"], ["bm_george", "George · steady (British male)"]];
+const KVOICES = [["am_michael", "Michael · confident, warm (US male)"], ["af_heart", "Heart · warm, friendly (US female)"], ["af_bella", "Bella · bright, upbeat (US female)"], ["af_nicole", "Nicole · soft, calm (US female)"], ["am_michael", "Michael · calm, clear (US male)"], ["am_fenrir", "Fenrir · deep, confident (US male)"], ["bf_emma", "Emma · gentle (British female)"], ["bm_george", "George · steady (British male)"]];
 const KOKORO_LIB = "https://cdn.jsdelivr.net/npm/kokoro-js@1/+esm";
 const KOKORO_MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
 let kokoro = null, kLoading = null;
@@ -293,7 +293,7 @@ async function loadKokoro() {
 }
 const useAI = () => S.set.vtype === "ai";
 const PIPER_LIB = "https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1/+esm";
-const PVOICES = [["en_US-hfc_female-medium", "Hope · warm, friendly (US female)"], ["en_US-amy-medium", "Amy · clear, bright (US female)"], ["en_US-lessac-medium", "Lessac · calm, natural (US female)"], ["en_US-ryan-medium", "Ryan · friendly (US male)"], ["en_US-joe-medium", "Joe · relaxed (US male)"]];
+const PVOICES = [["en_US-ryan-high", "Ryan · confident, clear (US male, high quality)"], ["en_US-lessac-high", "Lessac · confident, natural (US female, high quality)"], ["en_US-hfc_female-medium", "Hope · warm, friendly (US female)"], ["en_US-amy-medium", "Amy · clear, bright (US female)"], ["en_US-lessac-medium", "Lessac · calm, natural (US female)"], ["en_US-ryan-medium", "Ryan · friendly (US male)"], ["en_US-joe-medium", "Joe · relaxed (US male)"]];
 let piper = null, pLoading = null;
 function pMsg(t) { const el = $("sPMsg"); if (el) el.textContent = t; }
 async function loadPiper() {
@@ -430,9 +430,9 @@ player.addEventListener("playing", () => { if (!player.src.startsWith(SILENT)) s
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const ASR_LIB = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/+esm";
-let rec = null, listening = false, asr = null, asrLoading = null, actx = null, stopRec = null;
+let emptyListens = 0, talkPause = false, rec = null, listening = false, asr = null, asrLoading = null, actx = null, stopRec = null;
 function listenState(t) { const el = $("listenState"); if (!el) return; el.textContent = t || ""; el.classList.toggle("hide", !t); }
-function micOn(on) { listening = on; $("mic").classList.toggle("listening", on); if (on) lionMood("wow", 0); else lionMood(null); }
+function micOn(on) { listening = on; $("mic").classList.toggle("listening", on); $("bigMic").classList.toggle("listening", on); $("bigMic").textContent = on ? "■ Done talking" : "🎙 Tap to talk"; if (on) lionMood("wow", 0); else lionMood(null); }
 async function loadASR() {
   if (asr) return asr; if (asrLoading) return asrLoading;
   asrLoading = (async () => {
@@ -460,7 +460,7 @@ async function listenWhisper(auto) {
   const mr = new MediaRecorder(stream), parts = [];
   mr.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
   const an = actx.createAnalyser(); an.fftSize = 1024; const srcN = actx.createMediaStreamSource(stream); srcN.connect(an);
-  const buf = new Float32Array(an.fftSize); let heard = false, quietSince = 0; const t0 = Date.now();
+  const buf = new Float32Array(an.fftSize); let heard = false, quietSince = 0, voiced = 0, floor = 0, nf = 0; const t0 = Date.now();
   micOn(true); listenState("🎙 Listening… ask your question"); lionText("I'm listening…");
   const done = new Promise((res) => { mr.onstop = res; });
   let finished = false;
@@ -469,21 +469,26 @@ async function listenWhisper(auto) {
   const iv = setInterval(() => {
     an.getFloatTimeDomainData(buf); let sum = 0; for (const v of buf) sum += v * v; const rms = Math.sqrt(sum / buf.length);
     const now = Date.now();
-    if (rms > 0.025) { heard = true; quietSince = 0; } else if (heard) { quietSince = quietSince || now; if (now - quietSince > 1400) finish(); }
-    if (!heard && now - t0 > 7000) finish();
+    if (now - t0 < 400) { floor += rms; nf++; return; } // learn the room's background noise first
+    const thr = Math.max(0.03, (floor / Math.max(1, nf)) * 3.5);
+    if (rms > thr) { voiced++; if (voiced >= 4) heard = true; quietSince = 0; } else if (heard) { quietSince = quietSince || now; if (now - quietSince > 1500) finish(); }
+    if (!heard && now - t0 > 8000) finish();
     if (now - t0 > 20000) finish();
   }, 100);
   mr.start();
   await done;
   stream.getTracks().forEach((t) => t.stop()); try { srcN.disconnect(); } catch (e) {}
   micOn(false); stopRec = null;
-  if (!heard) { listenState("I didn't hear anything. Tap 🎤 and try again."); lionText("I didn't catch that. Tap the mic and try again.", 4000); return; }
+  if (!heard) { emptyListens++; if (emptyListens >= 2) talkPause = true; listenState("I didn't hear anything. Tap 🎤 and try again."); lionText("I didn't catch that. Tap the mic and try again.", 4000); return; }
   listenState("✍️ Understanding…"); lionMood("think", 0);
   try {
     const pcm = await toPCM16k(new Blob(parts, { type: mr.mimeType || "audio/mp4" }));
     const out = await asr(pcm); const text = (out && out.text ? out.text : "").trim();
     listenState("");
-    if (!text || /^\[.*\]$/.test(text)) { lionText("Sorry, I couldn't make that out. Try again a little closer to the phone.", 4000); return; }
+    const clean = text.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
+    const PHANTOM = ["thank you", "thanks", "you", "bye", "thank you for watching", "thanks for watching", "okay", "ok", "so", "um", "uh", "hmm", "yeah"];
+    if (!clean || /^\[.*\]$/.test(text) || PHANTOM.includes(clean) || clean.split(" ").length < 2) { emptyListens++; lionText(emptyListens >= 2 && S.set.talk ? "I'll wait. Tap the big mic button whenever you want to ask me something." : "Sorry, I didn't catch a question. Tap the mic and try again.", 5000); if (emptyListens >= 2) talkPause = true; return; }
+    emptyListens = 0;
     $("askIn").value = text; grow(); $("ask").requestSubmit();
   } catch (e) { listenState("Couldn't understand the recording. Try again, or use the 🎤 on your keyboard."); }
 }
@@ -504,7 +509,8 @@ async function startListening(auto) {
   if (listening) { if (stopRec) stopRec(); else if (rec) rec.stop(); return; }
   stopSpeak(); $("micTip").classList.add("hide");
   const mode = S.set.stt || "auto";
-  const useSafari = SR && (mode === "safari" || (mode === "auto" && !S.set.srFailed && !auto));
+  const useSafari = SR && !S.set.talk && (mode === "safari" || (mode === "auto" && !S.set.srFailed && !auto));
+  if (!auto) { talkPause = false; emptyListens = 0; }
   if (useSafari) {
     const r = await listenSafari();
     if (r === "fail" && mode === "auto") { S.set.srFailed = true; save(); listenState("Switching to the on-iPhone listener…"); return listenWhisper(auto); }
@@ -515,8 +521,9 @@ async function startListening(auto) {
   return listenWhisper(auto);
 }
 $("mic").onclick = () => { unlockSpeech(); startListening(false); };
-$("talkMode").onchange = () => { S.set.talk = $("talkMode").checked; if (S.set.talk) { S.set.auto = true; $("autoSpeak").checked = true; } save(); unlockSpeech(); if (S.set.talk) { lionText("Talk mode is on. Ask me anything, and after I answer I'll listen again.", 5000); startListening(false); } };
-function afterAnswer() { if (S.set.talk && curView === "tutor" && !listening) setTimeout(() => { if (!speaking && !busy) startListening(true); }, 500); }
+$("bigMic").onclick = () => { unlockSpeech(); if (speaking && !listening) { stopSpeak(); } talkPause = false; emptyListens = 0; startListening(!!S.set.talk); };
+$("talkMode").onchange = () => { S.set.talk = $("talkMode").checked; if (S.set.talk) { S.set.auto = true; $("autoSpeak").checked = true; } save(); unlockSpeech(); if (S.set.talk) { lionText("Talk mode is on. Ask me anything, and after I answer I'll listen again.", 5000); startListening(true); } else { if (listening && stopRec) stopRec(); } };
+function afterAnswer() { if (S.set.talk && !talkPause && curView === "tutor" && !listening) setTimeout(() => { if (!speaking && !busy && !talkPause) startListening(true); }, 1200); }
 
 /* ================= AI teacher (free: Ollama or in-browser WebLLM) ================= */
 const SYSTEM = () => {
