@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PTCB AI Tutor</title>
+<meta name="claude:search" content="PTCB AI Tutor is a free, private pharmacy technician exam study app for iPhone. It has PTCE lessons read aloud, top 200 drug flashcards and quizzes, pharmacy calculations, practice questions, timed mock exams, progress tracking, and a talking AI teacher powered by a free local model.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="Private PTCB / PTCE study app">
+<meta name="theme-color" content="#2f8fcc">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PTCB Tutor">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1320x2868.png">
+<link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1206x2622.png">
+<link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1290x2796.png">
+<link rel="apple-touch-startup-image" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1179x2556.png">
+<link rel="apple-touch-startup-image" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1284x2778.png">
+<link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1170x2532.png">
+<link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1125x2436.png">
+<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1242x2688.png">
+<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="splash/splash-828x1792.png">
+<link rel="apple-touch-startup-image" media="(device-width: 360px) and (device-height: 780px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1080x2340.png">
+<link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="splash/splash-750x1334.png">
+<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1242x2208.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="splash"><img src="icons/icon-512.png" alt=""><h1>PTCB AI Tutor</h1><p>Loading your study plan…</p></div>
+
+<div id="lock" class="hide">
+  <img src="icons/icon-192.png" alt="">
+  <h1>PTCB AI Tutor</h1>
+  <p>Enter your PIN</p>
+  <input id="pinIn" type="password" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="PIN">
+  <p id="pinMsg" class="err"></p>
+  <button class="primary" id="pinGo">Unlock</button>
+</div>
+
+<header id="top">
+  <h1 id="title">PTCB AI Tutor</h1>
+  <button id="gear" class="icon" aria-label="Settings">⚙︎</button>
+</header>
+
+<main id="app">
+<!-- HOME -->
+<section id="v-home" class="view">
+  <div class="hero">
+    <p class="kicker">Overall accuracy</p>
+    <div class="big" id="hAcc">–</div>
+    <p id="hInfo" class="muted">Answer some questions to see your progress.</p>
+    <div class="btns"><button class="primary" id="hWeak">Practice weak areas</button><button id="hExam">Mock exam</button></div>
+  </div>
+  <div class="card"><h2>By PTCE domain</h2><div class="dom" id="hDom"></div></div>
+  <div class="card"><h2>Today's plan</h2><ol id="hPlan" class="plan"></ol></div>
+  <div class="card"><h2>Recent sessions</h2><ul class="list" id="hRecent"></ul></div>
+</section>
+
+<!-- LEARN -->
+<section id="v-learn" class="view hide">
+  <div id="lList"></div>
+  <div id="lRead" class="hide">
+    <div class="row"><button id="lBack">← Lessons</button><button id="lSpeak" class="primary">▶ Listen</button></div>
+    <article id="lBody" class="lesson"></article>
+    <div class="btns"><button class="primary" id="lQuiz">Quiz me on this</button><button id="lAsk">Ask the AI teacher</button><button id="lDone">Mark complete ✓</button></div>
+  </div>
+</section>
+
+<!-- PRACTICE -->
+<section id="v-practice" class="view hide">
+  <div class="seg"><button data-m="practice" class="on">Practice</button><button data-m="exam">Mock exam</button></div>
+  <div id="pSetup" class="card">
+    <h2>Practice questions</h2>
+    <p class="muted">You see the answer and explanation after each question.</p>
+    <label>Questions from
+      <select id="pFrom">
+        <option value="ALL">All domains</option>
+        <option value="M">Medications</option>
+        <option value="S">Patient Safety and Quality Assurance</option>
+        <option value="O">Order Entry and Processing</option>
+        <option value="F">Federal Requirements</option>
+        <option value="calc">Pharmacy calculations</option>
+        <option value="WEAK">My missed questions</option>
+        <option value="NEW">Questions I haven't seen</option>
+      </select></label>
+    <label>Number of questions
+      <select id="pN"><option>10</option><option selected>20</option><option>30</option><option value="999">All available</option></select></label>
+    <button class="primary" id="pGo">Start</button> <span class="muted" id="pAvail"></span>
+  </div>
+  <div id="pRun" class="card hide">
+    <div class="qhead"><span id="pPos"></span><span id="pScore"></span></div>
+    <p class="qtext" id="pQ"></p>
+    <div id="pOpts"></div>
+    <div id="pExp"></div>
+    <div class="row"><button id="pQuit">End</button><button id="pSay" class="hide">🔊</button><button id="pTutor" class="hide">Ask tutor</button><button class="primary" id="pNext" disabled>Next →</button></div>
+  </div>
+  <div id="pDone" class="card hide">
+    <h2>Session complete</h2><div class="big" id="pFinal"></div><p id="pFinalInfo"></p>
+    <div class="btns"><button class="primary" id="pAgain">Practice again</button><button id="pRetry">Retry my misses</button></div>
+  </div>
+  <div id="eStart" class="card hide">
+    <h2>Mock exam</h2>
+    <p>Like the real PTCE: <b>90 questions</b> in <b>1 hour 50 minutes</b>, weighted by domain. No feedback until you submit. Answer everything, because there's no penalty for guessing.</p>
+    <button class="primary" id="eGo">Start mock exam</button>
+  </div>
+  <div id="eRun" class="hide">
+    <div class="card">
+      <div class="qhead"><span id="ePos"></span><span id="eTimer" class="pill">1:50:00</span></div>
+      <p class="qtext" id="eQ"></p>
+      <div id="eOpts"></div>
+      <div class="row"><button id="ePrev">←</button><button id="eFlag">Flag</button><button id="eNext">→</button><button class="primary" id="eSubmit">Submit</button></div>
+    </div>
+    <div class="grid" id="eGrid"></div>
+    <div id="eConfirm" class="card hide"><p id="eConfirmText"></p><div class="btns"><button class="primary" id="eYes">Submit now</button><button id="eNo">Keep working</button></div></div>
+  </div>
+  <div id="eDone" class="hide">
+    <div class="card"><h2>Mock exam results</h2><div class="big" id="eFinal"></div><p id="eFinalInfo"></p><div class="dom" id="eDom"></div>
+      <div class="btns"><button class="primary" id="eAgain">New mock exam</button><button id="eToWeak">Practice my misses</button></div></div>
+    <div class="card"><h2>Missed questions</h2><div id="eMiss"></div></div>
+  </div>
+</section>
+
+<!-- DRUGS -->
+<section id="v-drugs" class="view hide">
+  <div class="seg"><button data-d="cards" class="on">Flashcards</button><button data-d="quiz">Drug quiz</button><button data-d="list">Top 200 list</button></div>
+  <div class="card">
+    <div class="filters">
+      <select id="dMode" aria-label="Card direction"><option value="g">Generic first</option><option value="b">Brand first</option></select>
+      <select id="dSet" aria-label="Card set"><option value="all">All drugs</option><option value="learn">Still learning</option></select>
+      <input type="search" id="dFind" placeholder="Search drug, brand or class" aria-label="Search drugs">
+    </div>
+    <p class="muted small" id="dInfo"></p>
+    <div id="dCards">
+      <button class="flash" id="dCard"></button>
+      <div class="row"><button id="dPrev">←</button><button id="dShuf">Shuffle</button><button id="dSay">🔊</button><button id="dAgain">Learning</button><button class="primary" id="dGot">Got it ✓</button></div>
+    </div>
+    <div id="dQuiz" class="hide">
+      <div class="qhead"><span id="dqPos"></span><span id="dqScore"></span></div>
+      <p class="qtext" id="dqQ"></p><div id="dqOpts"></div><p id="dqExp"></p>
+      <div class="row"><button class="primary" id="dqNext" disabled>Next →</button></div>
+    </div>
+    <div id="dList" class="hide"><table class="tbl"><thead><tr><th>Generic · brand</th><th>Class · use</th></tr></thead><tbody id="dRows"></tbody></table></div>
+  </div>
+</section>
+
+<!-- TUTOR -->
+<section id="v-tutor" class="view hide">
+  <div class="tbar"><span id="aiState" class="pill gray">AI: not set up</span><label class="sw"><input type="checkbox" id="autoSpeak"> Speak answers</label></div>
+  <div id="aiSetup" class="card hide"></div>
+  <div id="chat" class="chat"></div>
+  <div class="chips" id="chips">
+    <button data-p="Teach me the next PTCE topic I should study, in simple language, then ask if I'm ready for a quiz.">Teach me a lesson</button>
+    <button data-p="Quiz me with one PTCE-style multiple-choice question on my weakest area. Don't reveal the answer until I reply.">Quiz me</button>
+    <button data-p="Explain how to solve pharmacy calculation problems step by step with one example, then give me one to try.">Calculations help</button>
+    <button data-p="Give me 5 quick brand/generic flashcard questions from the top 200 drugs, one at a time.">Drug drill</button>
+  </div>
+  <form id="ask" class="ask">
+    <button type="button" id="mic" class="icon" aria-label="Speak your question">🎤</button>
+    <textarea id="askIn" rows="1" placeholder="Ask your PTCB teacher…" aria-label="Message"></textarea>
+    <button type="submit" class="primary icon" id="send" aria-label="Send">↑</button>
+  </form>
+  <p id="micTip" class="muted small hide"></p>
+</section>
+
+<!-- SETTINGS -->
+<section id="v-settings" class="view hide">
+  <div class="card">
+    <h2>About you</h2>
+    <p class="muted small">Optional. Saved only on this iPhone, so the AI teacher can personalize lessons.</p>
+    <label>First name <input id="sName" type="text" maxlength="40" autocomplete="given-name"></label>
+    <label>Background <input id="sAbout" type="text" maxlength="300" placeholder="e.g. pharmacy degree, working as a pharmacy technician"></label>
+  </div>
+  <div class="card">
+    <h2>AI teacher</h2>
+    <p class="muted small">Free options only. No API keys, no accounts, no charges.</p>
+    <label>Engine
+      <select id="sEngine">
+        <option value="ollama">Home computer (Ollama)</option>
+        <option value="webllm">On this iPhone (experimental)</option>
+        <option value="off">Off</option>
+      </select></label>
+    <div id="sOllama">
+      <label>Ollama address <input id="sUrl" type="url" placeholder="https://your-pc.your-tailnet.ts.net"></label>
+      <label>Model <input id="sModel" type="text" placeholder="llama3.2:3b"></label>
+    </div>
+    <div id="sWeb" class="hide">
+      <label>Model
+        <select id="sWebModel">
+          <option value="Llama-3.2-1B-Instruct">Llama 3.2 1B (about 0.9 GB, fastest)</option>
+          <option value="Qwen2.5-1.5B-Instruct">Qwen 2.5 1.5B (about 1.2 GB)</option>
+          <option value="gemma-2-2b-it">Gemma 2 2B (about 1.5 GB, smartest, needs a newer iPhone)</option>
+        </select></label>
+      <p class="muted small">Downloads once over Wi-Fi, then works offline. Needs a recent iPhone. Close other apps if it fails to load.</p>
+    </div>
+    <div class="btns"><button class="primary" id="sTest">Save and test</button></div>
+    <p id="sTestMsg" class="small"></p>
+  </div>
+  <div class="card">
+    <h2>Voice</h2>
+    <label>Teacher voice <select id="sVoice"></select></label>
+    <label>Speed <input id="sRate" type="range" min="0.7" max="1.3" step="0.05" value="1"></label>
+    <button id="sVoiceTest">▶ Test voice</button>
+  </div>
+  <div class="card">
+    <h2>Privacy lock</h2>
+    <p class="muted small">A PIN screen on this iPhone. Your study data never leaves your phone.</p>
+    <label>New PIN (4 to 8 digits) <input id="sPin" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>
+    <div class="btns"><button id="sPinSet">Set PIN</button><button id="sPinOff">Remove PIN</button></div>
+    <p id="sPinMsg" class="small"></p>
+  </div>
+  <div class="card">
+    <h2>Backup</h2>
+    <p class="muted small">Your progress is stored only on this iPhone. Save a backup now and then, for example to Files or iCloud Drive.</p>
+    <div class="btns"><button id="sExport" class="primary">Save backup file</button><button id="sImportBtn">Restore from file</button></div>
+    <input type="file" id="sImport" accept="application/json,.json" class="hide">
+    <p id="sBackMsg" class="small"></p>
+  </div>
+  <div class="card">
+    <h2>Reset</h2>
+    <button id="sReset" class="danger">Erase all progress on this iPhone</button>
+    <p id="sResetMsg" class="small"></p>
+  </div>
+  <p class="muted small center">PTCB AI Tutor · original study content for the 2026 PTCE outline · not affiliated with PTCB</p>
+</section>
+</main>
+
+<nav id="tabs">
+  <button data-v="home" class="on"><span>⌂</span>Home</button>
+  <button data-v="learn"><span>📖</span>Learn</button>
+  <button data-v="practice"><span>✎</span>Practice</button>
+  <button data-v="drugs"><span>💊</span>Drugs</button>
+  <button data-v="tutor"><span>🎓</span>Tutor</button>
+</nav>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,455 @@
+// PTCB AI Tutor - free, private, on-device study app.
+import BANK from "./data/bank.js";
+import LESSONS from "./data/lessons.js";
+
+const L = "ABCD";
+const DN = { M: "Medications", S: "Patient Safety and Quality Assurance", O: "Order Entry and Processing", F: "Federal Requirements" };
+const EXAM = { M: 32, S: 21, O: 20, F: 17 };
+const LIMIT = 110 * 60;
+const KEY = "ptcb-ai-tutor-v1";
+const B = BANK.questions, CARDS = BANK.cards, byId = {};
+for (const q of B) byId[q.id] = q;
+
+const $ = (i) => document.getElementById(i);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const shuffle = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const fmt = (s) => { s = Math.max(0, s); return Math.floor(s / 3600) + ":" + String(Math.floor((s % 3600) / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); };
+const stamp = () => { const d = new Date(); return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); };
+
+/* ================= storage (this iPhone only) ================= */
+const DEF = () => ({ v: 1, q: {}, known: [], dq: {}, lessons: [], R: [], chat: [], set: { name: "", about: "", engine: "ollama", url: "", model: "llama3.2:3b", web: "Llama-3.2-1B-Instruct", voice: "", rate: 1, auto: false }, pin: null });
+let S = DEF();
+try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1) S = { ...DEF(), ...s, set: { ...DEF().set, ...(s.set || {}) } }; } catch (e) {}
+let saveT = null;
+function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("Couldn't save. Storage may be full."); } }, 300); }
+function saveNow() { clearTimeout(saveT); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+addEventListener("pagehide", saveNow);
+document.addEventListener("visibilitychange", () => { if (document.hidden) { saveNow(); hiddenAt = Date.now(); } else if (S.pin && hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) showLock(); });
+let hiddenAt = 0;
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+function toast(t) { const m = $("sBackMsg"); if (m) m.textContent = t; }
+
+/* ================= PIN lock ================= */
+async function hash(pin) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ptcb-tutor:" + pin)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join(""); }
+function showLock() { $("lock").classList.remove("hide"); $("pinIn").value = ""; $("pinMsg").textContent = ""; setTimeout(() => $("pinIn").focus(), 50); }
+async function tryUnlock() { if ((await hash($("pinIn").value)) === S.pin) { $("lock").classList.add("hide"); } else { $("pinMsg").textContent = "Wrong PIN. Try again."; $("pinIn").value = ""; } }
+$("pinGo").onclick = tryUnlock;
+$("pinIn").addEventListener("keydown", (e) => { if (e.key === "Enter") tryUnlock(); });
+
+/* ================= navigation ================= */
+const VIEWS = ["home", "learn", "practice", "drugs", "tutor", "settings"];
+const TITLES = { home: "PTCB AI Tutor", learn: "Lessons", practice: "Practice", drugs: "Top 200 drugs", tutor: "AI teacher", settings: "Settings" };
+function view(v) {
+  for (const x of VIEWS) $("v-" + x).classList.toggle("hide", x !== v);
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  $("title").textContent = TITLES[v];
+  if (v === "home") renderHome();
+  if (v === "learn") renderLessons();
+  if (v === "practice") availInfo();
+  if (v === "drugs") renderDrugs();
+  if (v === "tutor") renderTutor();
+  if (v === "settings") renderSettings();
+  window.scrollTo(0, 0);
+}
+$("tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) view(b.dataset.v); };
+$("gear").onclick = () => view("settings");
+
+/* ================= stats ================= */
+function record(q, ok) { const s = S.q[q.id] || [0, 0, 0]; s[ok ? 0 : 1]++; s[2] = ok ? 1 : 0; S.q[q.id] = s; save(); }
+function domStats() { const o = {}; for (const d in DN) o[d] = [0, 0]; for (const q of B) { const s = S.q[q.id]; if (s) { o[q.d][0] += s[0]; o[q.d][1] += s[1]; } } return o; }
+const weakList = () => B.filter((q) => S.q[q.id] && S.q[q.id][2] === 0);
+const newList = () => B.filter((q) => !S.q[q.id]);
+function worstDomain(st) { let w = null, v = 2; for (const d in st) { const [r, x] = st[d]; if (r + x) { const p = r / (r + x); if (p < v) { v = p; w = d; } } } return w; }
+function domBars(el, st) {
+  const worst = worstDomain(st);
+  el.innerHTML = Object.keys(DN).map((d) => { const [r, w] = st[d], t = r + w, p = t ? Math.round((r / t) * 100) : 0; return `<div class="drow"><span>${DN[d]}</span><div class="track"><div class="fill ${d === worst ? "weak" : ""}" style="width:${p}%"></div></div><b>${t ? p + "%" : "–"}</b></div>`; }).join("");
+}
+function addAttempt(a) { S.R.unshift(a); S.R = S.R.slice(0, 60); save(); }
+
+/* ================= home ================= */
+function renderHome() {
+  const st = domStats(); let r = 0, w = 0; for (const d in st) { r += st[d][0]; w += st[d][1]; }
+  $("hAcc").textContent = r + w ? Math.round((r / (r + w)) * 100) + "%" : "–";
+  const weak = weakList().length, seen = Object.keys(S.q).length;
+  $("hInfo").textContent = r + w ? `${r + w} answer${r + w === 1 ? "" : "s"} · ${seen} of ${B.length} questions seen · ${weak} to review` : "Answer some questions to see your progress.";
+  $("hWeak").textContent = weak ? `Review ${weak} missed` : "Start practicing";
+  domBars($("hDom"), st);
+  const next = LESSONS.find((l) => !S.lessons.includes(l.id));
+  const worst = worstDomain(st);
+  const plan = [];
+  if (next) plan.push(`Lesson ${next.n}: ${next.title} (listen on your commute)`);
+  plan.push(`20 drug flashcards (${CARDS.filter((c) => S.known.includes(c[0])).length} of ${CARDS.length} learned)`);
+  plan.push(worst ? `10 practice questions in ${DN[worst]}` : "10 practice questions, all domains");
+  if (weak) plan.push(`Review your ${weak} missed questions`);
+  $("hPlan").innerHTML = plan.map((p) => `<li>${esc(p)}</li>`).join("");
+  $("hRecent").innerHTML = S.R.length ? S.R.slice(0, 8).map((a) => `<li><span>${esc(a.when)} · ${esc(a.label)}</span><b>${a.correct}/${a.total}</b></li>`).join("") : '<li class="muted">No sessions yet.</li>';
+}
+$("hWeak").onclick = () => { view("practice"); const w = weakList(); if (w.length) startPractice(shuffle(w).slice(0, 20), "My missed questions"); };
+$("hExam").onclick = () => { view("practice"); mode("exam"); };
+
+/* ================= lessons ================= */
+function md(src) {
+  const out = []; let list = false, table = false, head = false;
+  const inl = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  const close = () => { if (list) { out.push("</ul>"); list = false; } if (table) { out.push("</tbody></table>"); table = false; } };
+  for (const raw of src.split("\n")) {
+    const l = raw.trim();
+    if (!l) { close(); continue; }
+    if (l.startsWith("## ")) { close(); out.push(`<h2>${inl(l.slice(3))}</h2>`); continue; }
+    if (l.startsWith("- ")) { if (table) close(); if (!list) { out.push("<ul>"); list = true; } out.push(`<li>${inl(l.slice(2))}</li>`); continue; }
+    if (l.startsWith("|")) {
+      if (list) close();
+      const cells = l.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      if (!table) { out.push('<table class="tbl"><thead><tr>' + cells.map((c) => `<th>${inl(c)}</th>`).join("") + "</tr></thead><tbody>"); table = true; }
+      else out.push("<tr>" + cells.map((c) => `<td>${inl(c)}</td>`).join("") + "</tr>");
+      continue;
+    }
+    close(); out.push(`<p>${inl(l)}</p>`);
+  }
+  close(); return out.join("");
+}
+const plain = (src) => src.replace(/\*\*/g, "").replace(/^## /gm, "").replace(/^- /gm, "").replace(/\|/g, ", ").replace(/ ,/g, ",").replace(/→/g, " to ").replace(/−/g, " minus ").replace(/×/g, " times ").replace(/÷/g, " divided by ");
+let curLesson = null;
+function renderLessons() {
+  $("lRead").classList.add("hide"); $("lList").classList.remove("hide");
+  $("lList").innerHTML = `<p class="muted">8 lessons, from basics to advanced. Tap one to read or listen.</p>` + LESSONS.map((l) => `<button class="lcard" data-id="${l.id}"><span class="lnum ${S.lessons.includes(l.id) ? "done" : ""}">${S.lessons.includes(l.id) ? "✓" : l.n}</span><span><b>${esc(l.title)}</b><small>${esc(l.level)}</small></span><span aria-hidden="true">›</span></button>`).join("");
+}
+$("lList").onclick = (e) => { const b = e.target.closest(".lcard"); if (b) openLesson(b.dataset.id); };
+function openLesson(id) {
+  curLesson = LESSONS.find((l) => l.id === id);
+  $("lList").classList.add("hide"); $("lRead").classList.remove("hide");
+  $("lBody").innerHTML = `<h1>${curLesson.n}. ${esc(curLesson.title)}</h1>` + md(curLesson.body);
+  $("lDone").textContent = S.lessons.includes(id) ? "Completed ✓" : "Mark complete ✓";
+  window.scrollTo(0, 0);
+}
+$("lBack").onclick = () => { stopSpeak(); renderLessons(); };
+$("lSpeak").onclick = () => { if (speaking) { stopSpeak(); return; } speak(curLesson.title + ". " + plain(curLesson.body), $("lSpeak")); };
+$("lDone").onclick = () => { if (!S.lessons.includes(curLesson.id)) S.lessons.push(curLesson.id); save(); $("lDone").textContent = "Completed ✓"; };
+$("lQuiz").onclick = () => { stopSpeak(); view("practice"); mode("practice"); $("pFrom").value = curLesson.quiz; startPractice(shuffle(pool(curLesson.quiz)).slice(0, 10), "Lesson " + curLesson.n + " quiz"); };
+$("lAsk").onclick = () => { stopSpeak(); view("tutor"); $("askIn").value = `I just studied "${curLesson.title}". Ask me 3 PTCE-style questions on it, one at a time.`; };
+
+/* ================= practice ================= */
+let PR = null;
+function pool(f) { if (f === "ALL") return B; if (f === "WEAK") return weakList(); if (f === "NEW") return newList(); if (f === "calc") return B.filter((q) => q.c); return B.filter((q) => q.d === f); }
+function availInfo() { $("pAvail").textContent = pool($("pFrom").value).length + " available"; }
+$("pFrom").onchange = availInfo;
+function mode(m) {
+  document.querySelectorAll("#v-practice .seg button").forEach((b) => b.classList.toggle("on", b.dataset.m === m));
+  const ex = m === "exam";
+  for (const id of ["pSetup", "pRun", "pDone"]) $(id).classList.add("hide");
+  for (const id of ["eStart", "eRun", "eDone"]) $(id).classList.add("hide");
+  if (ex) { if (EX && !EX.done) { $("eRun").classList.remove("hide"); drawE(); } else if (EX && EX.done) $("eDone").classList.remove("hide"); else $("eStart").classList.remove("hide"); }
+  else { if (PR && !PR.end) $("pRun").classList.remove("hide"); else $("pSetup").classList.remove("hide"); }
+}
+document.querySelector("#v-practice .seg").onclick = (e) => { const b = e.target.closest("button"); if (b) mode(b.dataset.m); };
+function startPractice(list, label) {
+  if (!list.length) { $("pAvail").textContent = "Nothing here yet. Pick another option."; return; }
+  PR = { qs: list.map((q) => q.id), i: 0, ok: 0, done: 0, pick: null, miss: [], label };
+  $("pSetup").classList.add("hide"); $("pDone").classList.add("hide"); $("pRun").classList.remove("hide"); drawP();
+}
+$("pGo").onclick = () => startPractice(shuffle(pool($("pFrom").value)).slice(0, +$("pN").value), $("pFrom").selectedOptions[0].textContent);
+function drawP() {
+  const q = byId[PR.qs[PR.i]], ans = PR.pick !== null;
+  $("pPos").textContent = `${PR.i + 1} of ${PR.qs.length} · ${q.c ? "Calculations" : DN[q.d]}`;
+  $("pScore").textContent = PR.done ? `${PR.ok}/${PR.done} correct` : "";
+  $("pQ").textContent = q.q;
+  $("pOpts").innerHTML = q.o.map((t, j) => { let c = ""; if (ans) { if (j === q.a) c = "right"; else if (j === PR.pick) c = "wrong"; } return `<button class="opt ${c}" data-j="${j}" ${ans ? "disabled" : ""}><b>${L[j]}</b><span>${esc(t)}</span></button>`; }).join("");
+  $("pExp").innerHTML = ans ? `<div class="expl ${PR.pick === q.a ? "ok" : "no"}"><b>${PR.pick === q.a ? "Correct." : "Not quite. The answer is " + L[q.a] + "."}</b> ${esc(q.e)}</div>` : "";
+  $("pSay").classList.toggle("hide", !ans); $("pTutor").classList.toggle("hide", !ans || PR.pick === q.a);
+  $("pNext").disabled = !ans; $("pNext").textContent = PR.i === PR.qs.length - 1 ? "Finish" : "Next →";
+}
+$("pOpts").onclick = (e) => { const b = e.target.closest(".opt"); if (!b || PR.pick !== null) return; const q = byId[PR.qs[PR.i]]; PR.pick = +b.dataset.j; const ok = PR.pick === q.a; PR.done++; if (ok) PR.ok++; else PR.miss.push(q.id); record(q, ok); drawP(); };
+$("pNext").onclick = () => { stopSpeak(); if (PR.i < PR.qs.length - 1) { PR.i++; PR.pick = null; drawP(); } else finishP(); };
+$("pQuit").onclick = () => { stopSpeak(); if (PR.done) finishP(); else { PR = null; mode("practice"); } };
+$("pSay").onclick = () => { const q = byId[PR.qs[PR.i]]; speak(`The answer is ${L[q.a]}, ${q.o[q.a]}. ${q.e}`); };
+$("pTutor").onclick = () => { const q = byId[PR.qs[PR.i]]; view("tutor"); $("askIn").value = `I got this PTCE question wrong. Explain it simply and give me a memory trick.\nQuestion: ${q.q}\nOptions: ${q.o.map((o, j) => L[j] + ". " + o).join("; ")}\nI chose ${L[PR.pick]}. The correct answer is ${L[q.a]}.`; };
+function finishP() {
+  PR.end = true; $("pRun").classList.add("hide"); $("pDone").classList.remove("hide");
+  $("pFinal").textContent = Math.round((PR.ok / PR.done) * 100) + "%";
+  $("pFinalInfo").textContent = `${PR.ok} of ${PR.done} correct. ${PR.miss.length ? PR.miss.length + " saved to your missed questions." : "No misses. Nice work."}`;
+  addAttempt({ when: stamp(), label: PR.label, total: PR.done, correct: PR.ok });
+  $("pRetry").disabled = !PR.miss.length;
+}
+$("pAgain").onclick = () => { PR = null; mode("practice"); availInfo(); };
+$("pRetry").onclick = () => startPractice(shuffle(PR.miss.map((i) => byId[i])), "Retry misses");
+
+/* ================= mock exam ================= */
+let EX = null, tick = null;
+function buildExam() { let ids = []; for (const d in EXAM) ids = ids.concat(shuffle(B.filter((q) => q.d === d)).slice(0, EXAM[d]).map((q) => q.id)); return shuffle(ids); }
+$("eGo").onclick = () => { EX = { qs: buildExam(), ans: {}, flag: {}, cur: 0, end: Date.now() + LIMIT * 1000, done: false }; S.exam = EX; save(); mode("exam"); drawE(); runT(); };
+const left = () => Math.round((EX.end - Date.now()) / 1000);
+function runT() { clearInterval(tick); tick = setInterval(() => { if (!EX || EX.done) return clearInterval(tick); const s = left(); $("eTimer").textContent = fmt(s); $("eTimer").classList.toggle("low", s <= 600); if (s <= 0) finishE(); }, 1000); }
+function drawE() {
+  const id = EX.qs[EX.cur], q = byId[id], n = Object.keys(EX.ans).length;
+  $("ePos").textContent = `${EX.cur + 1} of 90 · ${n} answered`; $("eTimer").textContent = fmt(left());
+  $("eQ").textContent = q.q;
+  $("eOpts").innerHTML = q.o.map((t, j) => `<button class="opt ${EX.ans[id] === j ? "sel" : ""}" data-j="${j}"><b>${L[j]}</b><span>${esc(t)}</span></button>`).join("");
+  $("eFlag").textContent = EX.flag[id] ? "Flagged ✓" : "Flag"; $("eFlag").classList.toggle("primary", !!EX.flag[id]);
+  $("ePrev").disabled = EX.cur === 0; $("eNext").disabled = EX.cur === 89;
+  $("eGrid").innerHTML = EX.qs.map((x, i) => `<button data-i="${i}" class="${[x in EX.ans ? "ans" : "", EX.flag[x] ? "flg" : "", i === EX.cur ? "cur" : ""].join(" ")}">${i + 1}</button>`).join("");
+}
+$("eOpts").onclick = (e) => { const b = e.target.closest(".opt"); if (!b) return; EX.ans[EX.qs[EX.cur]] = +b.dataset.j; save(); drawE(); };
+$("ePrev").onclick = () => { EX.cur--; drawE(); }; $("eNext").onclick = () => { EX.cur++; drawE(); };
+$("eFlag").onclick = () => { const id = EX.qs[EX.cur]; EX.flag[id] = !EX.flag[id]; save(); drawE(); };
+$("eGrid").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; EX.cur = +b.dataset.i; drawE(); window.scrollTo(0, 0); };
+$("eSubmit").onclick = () => { const n = Object.keys(EX.ans).length; $("eConfirmText").textContent = `You've answered ${n} of 90. ${n < 90 ? "Blank answers count as wrong, and guessing has no penalty. " : ""}Submit now?`; $("eConfirm").classList.remove("hide"); $("eConfirm").scrollIntoView({ block: "center" }); };
+$("eNo").onclick = () => $("eConfirm").classList.add("hide");
+$("eYes").onclick = () => finishE();
+function finishE() {
+  if (EX.done) return; EX.done = true; clearInterval(tick); $("eConfirm").classList.add("hide");
+  const st = {}; for (const d in DN) st[d] = [0, 0]; let ok = 0; const miss = [];
+  for (const id of EX.qs) { const q = byId[id], a = EX.ans[id], r = a === q.a; st[q.d][r ? 0 : 1]++; if (r) ok++; else miss.push(id); record(q, r); }
+  EX.miss = miss; EX.st = st; EX.ok = ok; EX.used = Math.min(LIMIT, LIMIT - left());
+  addAttempt({ when: stamp(), label: "Mock exam", total: 90, correct: ok });
+  delete S.exam; save(); showExamResult();
+}
+function showExamResult() {
+  mode("exam");
+  $("eFinal").textContent = Math.round((EX.ok / 90) * 100) + "%";
+  $("eFinalInfo").textContent = `${EX.ok} of 90 correct · time used ${fmt(EX.used)}. Aim for 75–80% or higher before booking the real PTCE.`;
+  domBars($("eDom"), EX.st);
+  $("eMiss").innerHTML = EX.miss.length ? EX.miss.map((id) => { const q = byId[id], a = EX.ans[id]; return `<div class="miss"><p class="muted small">${DN[q.d]}</p><p><b>${esc(q.q)}</b></p><p>Your answer: ${a === undefined ? "blank" : L[a] + ". " + esc(q.o[a])}</p><p style="color:var(--ok)">Correct: ${L[q.a]}. ${esc(q.o[q.a])}</p><p class="muted">${esc(q.e)}</p></div>`; }).join("") : "<p>No misses. Excellent.</p>";
+  window.scrollTo(0, 0);
+}
+$("eAgain").onclick = () => { EX = null; mode("exam"); };
+$("eToWeak").onclick = () => { const m = EX.miss.map((i) => byId[i]); mode("practice"); startPractice(shuffle(m), "Mock exam misses"); };
+if (S.exam && !S.exam.done) { EX = S.exam; if (left() <= 0) finishE(); else runT(); }
+
+/* ================= drugs ================= */
+let DM = "cards", CI = 0, CORDER = CARDS.map((_, i) => i), flipped = false, DQ = null;
+document.querySelector("#v-drugs .seg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; DM = b.dataset.d; document.querySelectorAll("#v-drugs .seg button").forEach((x) => x.classList.toggle("on", x === b)); renderDrugs(); };
+function cardList() { const f = $("dFind").value.trim().toLowerCase(), set = $("dSet").value; return CORDER.filter((i) => { const c = CARDS[i]; if (set === "learn" && S.known.includes(c[0])) return false; return !f || c.join(" ").toLowerCase().includes(f); }); }
+function renderDrugs() {
+  $("dCards").classList.toggle("hide", DM !== "cards"); $("dQuiz").classList.toggle("hide", DM !== "quiz"); $("dList").classList.toggle("hide", DM !== "list");
+  const list = cardList(), known = CARDS.filter((c) => S.known.includes(c[0])).length;
+  $("dInfo").textContent = `${known} of ${CARDS.length} drugs learned · ${list.length} in this set`;
+  if (DM === "cards") {
+    if (!list.length) { $("dCard").innerHTML = "<span>No cards match.</span>"; return; }
+    if (CI >= list.length) CI = 0;
+    const c = CARDS[list[CI]], g = $("dMode").value === "g";
+    $("dCard").innerHTML = flipped ? `<span class="back"><b>${esc(g ? c[1] : c[0])}</b>${esc(c[2])}<br><span class="muted">${esc(c[3])}</span></span>` : `<span><span class="front">${esc(g ? c[0] : c[1])}</span><br><span class="muted small">Tap to see the ${g ? "brand" : "generic"} name and class</span></span>`;
+  } else if (DM === "list") {
+    $("dRows").innerHTML = list.map((i) => { const c = CARDS[i]; return `<tr><td><b>${esc(c[0])}</b><br><span style="color:var(--acc);font-weight:600">${esc(c[1])}</span></td><td>${esc(c[2])}<br><span class="muted small">${esc(c[3])}</span></td></tr>`; }).join("");
+  } else if (!DQ) newDrugQuiz();
+}
+$("dCard").onclick = () => { flipped = !flipped; renderDrugs(); };
+const nextCard = () => { flipped = false; CI++; renderDrugs(); };
+$("dGot").onclick = () => { const l = cardList(); if (!l.length) return; const n = CARDS[l[CI]][0]; if (!S.known.includes(n)) { S.known.push(n); save(); } if ($("dSet").value === "learn") { flipped = false; renderDrugs(); } else nextCard(); };
+$("dAgain").onclick = () => { const l = cardList(); if (!l.length) return; const n = CARDS[l[CI]][0], k = S.known.indexOf(n); if (k >= 0) { S.known.splice(k, 1); save(); } nextCard(); };
+$("dPrev").onclick = () => { flipped = false; CI = Math.max(0, CI - 1); renderDrugs(); };
+$("dShuf").onclick = () => { CORDER = shuffle(CORDER); CI = 0; flipped = false; renderDrugs(); };
+$("dSay").onclick = () => { const l = cardList(); if (!l.length) return; const c = CARDS[l[CI]]; speak(`${c[0]}. Brand: ${c[1].replace(/[()]/g, "")}. Class: ${c[2]}. Used for ${c[3]}.`); };
+for (const id of ["dMode", "dSet"]) $(id).onchange = () => { CI = 0; flipped = false; DQ = null; renderDrugs(); };
+$("dFind").oninput = () => { CI = 0; flipped = false; DQ = null; renderDrugs(); };
+function newDrugQuiz() {
+  const list = cardList().length >= 4 ? cardList() : CORDER;
+  const items = shuffle(list).slice(0, 10).map((i) => {
+    const c = CARDS[i], kind = ["brand", "generic", "class"][Math.floor(Math.random() * 3)];
+    const field = kind === "brand" ? 1 : kind === "generic" ? 0 : 2, ask = kind === "generic" ? c[1] : c[0];
+    const wrong = shuffle(CARDS.filter((x) => x[field] !== c[field])).slice(0, 3).map((x) => x[field]);
+    const opts = shuffle([c[field], ...wrong]);
+    const qtext = kind === "brand" ? `What is the brand name for ${ask}?` : kind === "generic" ? `What is the generic name for ${ask}?` : `${ask} belongs to which class?`;
+    return { c, q: qtext, o: opts, a: opts.indexOf(c[field]) };
+  });
+  DQ = { items, i: 0, ok: 0, pick: null }; drawDQ();
+}
+function drawDQ() {
+  const it = DQ.items[DQ.i], ans = DQ.pick !== null;
+  $("dqPos").textContent = `${DQ.i + 1} of ${DQ.items.length}`; $("dqScore").textContent = `${DQ.ok} correct`;
+  $("dqQ").textContent = it.q;
+  $("dqOpts").innerHTML = it.o.map((t, j) => { let c = ""; if (ans) { if (j === it.a) c = "right"; else if (j === DQ.pick) c = "wrong"; } return `<button class="opt ${c}" data-j="${j}" ${ans ? "disabled" : ""}><b>${L[j]}</b><span>${esc(t)}</span></button>`; }).join("");
+  $("dqExp").innerHTML = ans ? `<span class="${DQ.pick === it.a ? "" : "err"}">${esc(it.c[0])} = ${esc(it.c[1])} · ${esc(it.c[2])} · ${esc(it.c[3])}</span>` : "";
+  $("dqNext").disabled = !ans; $("dqNext").textContent = DQ.i === DQ.items.length - 1 ? "New round" : "Next →";
+}
+$("dqOpts").onclick = (e) => { const b = e.target.closest(".opt"); if (!b || DQ.pick !== null) return; const it = DQ.items[DQ.i]; DQ.pick = +b.dataset.j; const ok = DQ.pick === it.a; if (ok) DQ.ok++; const s = S.dq[it.c[0]] || [0, 0]; s[ok ? 0 : 1]++; S.dq[it.c[0]] = s; save(); drawDQ(); };
+$("dqNext").onclick = () => { if (DQ.i < DQ.items.length - 1) { DQ.i++; DQ.pick = null; drawDQ(); } else { addAttempt({ when: stamp(), label: "Drug quiz", total: DQ.items.length, correct: DQ.ok }); newDrugQuiz(); } };
+
+/* ================= voice: free browser speech ================= */
+const synth = window.speechSynthesis;
+let voices = [], speaking = false, speakBtn = null;
+function loadVoices() { if (!synth) return; voices = synth.getVoices().filter((v) => /^en/i.test(v.lang)); }
+if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
+function pickVoice() { if (!voices.length) loadVoices(); return voices.find((v) => v.voiceURI === S.set.voice) || voices.find((v) => /en-US/i.test(v.lang) && /(Samantha|Ava|Allison|Susan|Zoe|Enhanced|Premium)/i.test(v.name)) || voices.find((v) => /en-US/i.test(v.lang)) || voices[0]; }
+function speak(text, btn) {
+  if (!synth) { alertTip("Spoken answers aren't supported in this browser."); return; }
+  stopSpeak();
+  const parts = text.replace(/\s+/g, " ").match(/[^.!?]+[.!?]*|.+$/g) || [text];
+  const chunks = []; let cur = "";
+  for (const p of parts) { if ((cur + p).length > 220) { if (cur) chunks.push(cur); cur = p; } else cur += p; }
+  if (cur) chunks.push(cur);
+  speaking = true; speakBtn = btn || null; if (speakBtn) speakBtn.textContent = "■ Stop";
+  const v = pickVoice();
+  chunks.forEach((c, i) => { const u = new SpeechSynthesisUtterance(c.trim()); if (v) u.voice = v; u.lang = v ? v.lang : "en-US"; u.rate = +S.set.rate || 1; if (i === chunks.length - 1) u.onend = u.onerror = doneSpeak; synth.speak(u); });
+}
+function doneSpeak() { speaking = false; if (speakBtn) speakBtn.textContent = "▶ Listen"; speakBtn = null; }
+function stopSpeak() { if (synth && (synth.speaking || synth.pending)) synth.cancel(); doneSpeak(); }
+function unlockSpeech() { if (synth && !unlocked) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); unlocked = true; } }
+let unlocked = false;
+function alertTip(t) { $("micTip").textContent = t; $("micTip").classList.remove("hide"); }
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false;
+$("mic").onclick = () => {
+  unlockSpeech();
+  if (!SR) { alertTip("Voice typing: tap the text box, then tap the 🎤 on your iPhone keyboard and speak."); $("askIn").focus(); return; }
+  if (listening) { rec.stop(); return; }
+  stopSpeak();
+  rec = new SR(); rec.lang = "en-US"; rec.interimResults = true; rec.continuous = false;
+  const base = $("askIn").value ? $("askIn").value + " " : "";
+  rec.onresult = (e) => { let t = ""; for (const r of e.results) t += r[0].transcript; $("askIn").value = base + t; grow(); };
+  rec.onerror = (e) => { alertTip(e.error === "not-allowed" ? "Microphone or speech recognition is blocked. Allow it in Settings → Safari, or use the 🎤 on your keyboard." : "Voice input didn't work this time. You can also tap the text box and use the 🎤 on your keyboard."); };
+  rec.onend = () => { listening = false; $("mic").classList.remove("on"); if (S.set.autoSend && $("askIn").value.trim()) $("ask").requestSubmit(); };
+  try { rec.start(); listening = true; $("mic").classList.add("on"); $("micTip").classList.add("hide"); } catch (e) { alertTip("Voice input isn't available right now. Use the 🎤 on your keyboard."); }
+};
+
+/* ================= AI teacher (free: Ollama or in-browser WebLLM) ================= */
+const SYSTEM = () => {
+  const st = domStats(), parts = [];
+  for (const d in st) { const [r, w] = st[d]; if (r + w) parts.push(`${DN[d]} ${Math.round((r / (r + w)) * 100)}%`); }
+  const weak = weakList().slice(0, 5).map((q) => "- " + q.q).join("\n");
+  const done = LESSONS.filter((l) => S.lessons.includes(l.id)).map((l) => l.title).join(", ");
+  const who = S.set.name || "the student";
+  return `You are a friendly, patient tutor helping one student${S.set.name ? ", " + S.set.name + "," : ""} pass the PTCB PTCE pharmacy technician exam (2026 content outline: Medications 35%, Patient Safety and Quality Assurance 23.75%, Order Entry and Processing 22.5%, Federal Requirements 18.75%).${S.set.about ? " About the student: " + S.set.about : ""}
+Rules:
+- Stay on PTCB/PTCE topics only. Politely redirect anything else.
+- Teach one topic at a time in simple, clear English. Keep answers short (under 180 words) unless asked for more, because answers may be read aloud.
+- When quizzing, use real PTCE style: one multiple-choice question with 4 options (A-D), one correct answer. Never reveal the answer until ${who} replies. Then say if the answer was right, explain briefly, and point out the weak spot.
+- Increase difficulty gradually. Never move to a new topic without asking.
+- Use U.S. federal law, not state law. If you are not sure of a fact, say so and suggest checking the PTCB content outline. Never invent laws, numbers or drug facts.
+- Plain text only: no markdown tables, no headings, no emojis.
+Progress: ${parts.join("; ") || "no questions answered yet"}. Lessons completed: ${done || "none yet"}.${weak ? "\nRecent missed questions:\n" + weak : ""}`;
+};
+let busy = false, webEngine = null, webLoading = null;
+function aiState(t, cls) { const el = $("aiState"); el.textContent = t; el.className = "pill " + (cls || "gray"); }
+function renderTutor() {
+  const e = S.set.engine;
+  if (e === "off") aiState("AI: off", "gray");
+  else if (e === "ollama") aiState(S.set.url ? "AI: home computer" : "AI: not set up", S.set.url ? "" : "gray");
+  else aiState(webEngine ? "AI: on this iPhone" : "AI: on this iPhone (tap to load)", webEngine ? "ok" : "");
+  const needSetup = e === "off" || (e === "ollama" && !S.set.url);
+  $("aiSetup").classList.toggle("hide", !needSetup);
+  if (needSetup) $("aiSetup").innerHTML = `<h2>Set up your free AI teacher</h2><p>Choose one in <b>Settings</b>:</p><ul><li><b>Home computer (Ollama):</b> a free AI on your Windows PC. Best answers. Your PC must be on.</li><li><b>On this iPhone:</b> a small free AI that runs inside the app after a one-time download. Works anywhere, simpler answers.</li></ul><p class="muted small">Lessons, practice, exams and flashcards all work without AI.</p><button class="primary" id="goSet">Open settings</button>`;
+  const g = $("goSet"); if (g) g.onclick = () => view("settings");
+  $("autoSpeak").checked = !!S.set.auto;
+  drawChat();
+}
+$("autoSpeak").onchange = () => { S.set.auto = $("autoSpeak").checked; unlockSpeech(); save(); };
+function drawChat() {
+  $("chat").innerHTML = (S.chat.length ? "" : `<div class="msg ai">Hi${S.set.name ? " " + esc(S.set.name) : ""}. I'm your PTCB teacher. Ask me anything about the PTCE, or tap a button below to start a lesson or a quiz.</div>`) +
+    S.chat.map((m, i) => `<div class="msg ${m.role === "user" ? "me" : "ai"}">${esc(m.content)}${m.role === "assistant" ? `<br><button class="say" data-i="${i}">🔊 Listen</button>` : ""}</div>`).join("");
+}
+$("chat").onclick = (e) => { const b = e.target.closest(".say"); if (b) speak(S.chat[+b.dataset.i].content); };
+$("aiState").onclick = () => { if (S.set.engine === "webllm" && !webEngine) loadWeb().catch(() => {}); };
+$("chips").onclick = (e) => { const b = e.target.closest("button"); if (b) { $("askIn").value = b.dataset.p; $("ask").requestSubmit(); } };
+const grow = () => { const t = $("askIn"); t.style.height = "auto"; t.style.height = Math.min(120, t.scrollHeight) + "px"; };
+$("askIn").addEventListener("input", grow);
+$("ask").onsubmit = async (e) => {
+  e.preventDefault(); unlockSpeech();
+  const text = $("askIn").value.trim(); if (!text || busy) return;
+  if (S.set.engine === "off" || (S.set.engine === "ollama" && !S.set.url)) { view("settings"); return; }
+  $("askIn").value = ""; grow(); stopSpeak();
+  S.chat.push({ role: "user", content: text }); S.chat = S.chat.slice(-40); save(); drawChat();
+  const bubble = document.createElement("div"); bubble.className = "msg ai"; bubble.textContent = "…"; $("chat").appendChild(bubble); bubble.scrollIntoView({ block: "end" });
+  busy = true; $("send").disabled = true;
+  const msgs = [{ role: "system", content: SYSTEM() }, ...S.chat.slice(-12)];
+  let out = "";
+  try {
+    const onTok = (t) => { out += t; bubble.textContent = out; bubble.scrollIntoView({ block: "end" }); };
+    if (S.set.engine === "ollama") await chatOllama(msgs, onTok); else await chatWeb(msgs, onTok);
+    out = out.trim() || "(No answer. Try asking again.)";
+    S.chat.push({ role: "assistant", content: out }); S.chat = S.chat.slice(-40); save(); drawChat();
+    $("chat").lastElementChild.scrollIntoView({ block: "end" });
+    if (S.set.auto) speak(out);
+  } catch (err) {
+    bubble.textContent = aiError(err); S.chat.pop(); save();
+  } finally { busy = false; $("send").disabled = false; }
+};
+function aiError(err) {
+  if (S.set.engine === "ollama") return "I couldn't reach your home computer. Check that it's on and awake, Ollama is running, and Tailscale is connected on this iPhone. Then try again. (" + (err && err.message ? err.message : "network error") + ")";
+  return "The on-iPhone AI couldn't run: " + (err && err.message ? err.message : "unknown error") + ". Try the smaller model in Settings, or close other apps and try again.";
+}
+async function chatOllama(messages, onTok) {
+  const base = S.set.url.replace(/\/+$/, "");
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 120000);
+  const r = await fetch(base + "/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: S.set.model || "llama3.2:3b", messages, stream: true, options: { temperature: 0.4 } }), signal: ctl.signal });
+  if (!r.ok) { clearTimeout(to); throw new Error("Ollama replied " + r.status + (r.status === 404 ? " (is the model name right?)" : r.status === 403 ? " (allowed origins not set)" : "")); }
+  const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+  for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line) continue; const j = JSON.parse(line); if (j.error) throw new Error(j.error); if (j.message && j.message.content) onTok(j.message.content); } }
+  clearTimeout(to);
+}
+const WEBLLM = "https://esm.run/@mlc-ai/web-llm";
+async function loadWeb() {
+  if (webEngine) return webEngine; if (webLoading) return webLoading;
+  if (!navigator.gpu) throw new Error("this browser has no WebGPU support");
+  webLoading = (async () => {
+    const adapter = await navigator.gpu.requestAdapter(); if (!adapter) throw new Error("no GPU adapter available");
+    const f16 = adapter.features.has("shader-f16");
+    const id = `${S.set.web}-${f16 ? "q4f16_1" : "q4f32_1"}-MLC`;
+    const webllm = await import(WEBLLM);
+    aiState("AI: downloading 0%", "");
+    webEngine = await webllm.CreateMLCEngine(id, { initProgressCallback: (p) => aiState("AI: " + (p.progress != null ? "loading " + Math.round(p.progress * 100) + "%" : "loading…"), "") });
+    aiState("AI: on this iPhone", "ok"); return webEngine;
+  })();
+  try { return await webLoading; } catch (e) { webLoading = null; aiState("AI: couldn't load", "gray"); throw e; }
+}
+async function chatWeb(messages, onTok) {
+  const eng = await loadWeb();
+  const stream = await eng.chat.completions.create({ messages, stream: true, temperature: 0.4, max_tokens: 500 });
+  for await (const ch of stream) { const t = ch.choices[0]?.delta?.content; if (t) onTok(t); }
+}
+
+/* ================= settings ================= */
+function renderSettings() {
+  $("sName").value = S.set.name || ""; $("sAbout").value = S.set.about || "";
+  $("sEngine").value = S.set.engine; $("sUrl").value = S.set.url; $("sModel").value = S.set.model; $("sWebModel").value = S.set.web; $("sRate").value = S.set.rate;
+  $("sOllama").classList.toggle("hide", S.set.engine !== "ollama"); $("sWeb").classList.toggle("hide", S.set.engine !== "webllm");
+  loadVoices();
+  $("sVoice").innerHTML = `<option value="">Automatic</option>` + voices.map((v) => `<option value="${esc(v.voiceURI)}">${esc(v.name)} (${esc(v.lang)})</option>`).join("");
+  $("sVoice").value = S.set.voice || "";
+  $("sPinMsg").textContent = S.pin ? "A PIN is set." : "No PIN set.";
+}
+$("sName").onchange = () => { S.set.name = $("sName").value.trim().slice(0, 40); save(); };
+$("sAbout").onchange = () => { S.set.about = $("sAbout").value.trim().slice(0, 300); save(); };
+$("sEngine").onchange = () => { S.set.engine = $("sEngine").value; save(); renderSettings(); };
+$("sVoice").onchange = () => { S.set.voice = $("sVoice").value; save(); };
+$("sRate").onchange = () => { S.set.rate = +$("sRate").value; save(); };
+$("sVoiceTest").onclick = () => speak("Hi" + (S.set.name ? " " + S.set.name : "") + ". Metformin's brand name is Glucophage. It's a biguanide used for type 2 diabetes.");
+$("sTest").onclick = async () => {
+  S.set.url = $("sUrl").value.trim(); S.set.model = $("sModel").value.trim() || "llama3.2:3b"; S.set.web = $("sWebModel").value; save();
+  const m = $("sTestMsg"); m.className = "small"; m.textContent = "Testing…";
+  try {
+    if (S.set.engine === "ollama") {
+      if (!/^https:\/\//.test(S.set.url)) throw new Error("the address must start with https:// (use your Tailscale HTTPS address)");
+      const r = await fetch(S.set.url.replace(/\/+$/, "") + "/api/tags"); if (!r.ok) throw new Error("Ollama replied " + r.status);
+      const j = await r.json(); const names = (j.models || []).map((x) => x.name);
+      if (!names.some((n) => n === S.set.model || n.split(":")[0] === S.set.model.split(":")[0])) throw new Error(`connected, but model "${S.set.model}" isn't installed. Installed: ${names.join(", ") || "none"}`);
+      m.textContent = "Connected to your home computer. The AI teacher is ready.";
+    } else if (S.set.engine === "webllm") { m.textContent = "Loading the on-iPhone AI. The first time, this downloads about 1 GB, so stay on Wi-Fi…"; await loadWeb(); m.textContent = "The on-iPhone AI is ready."; }
+    else m.textContent = "AI is off. Everything else works normally.";
+  } catch (e) { m.className = "small err"; m.textContent = "Not working yet: " + e.message; }
+};
+$("sPinSet").onclick = async () => { const p = $("sPin").value.trim(); if (!/^\d{4,8}$/.test(p)) { $("sPinMsg").textContent = "Use 4 to 8 digits."; return; } S.pin = await hash(p); saveNow(); $("sPin").value = ""; $("sPinMsg").textContent = "PIN set. The app will ask for it when it opens."; };
+$("sPinOff").onclick = () => { S.pin = null; saveNow(); $("sPinMsg").textContent = "PIN removed."; };
+$("sExport").onclick = async () => {
+  const data = JSON.stringify({ app: "ptcb-ai-tutor", saved: new Date().toISOString(), state: { ...S, pin: null } });
+  const name = "ptcb-tutor-backup-" + new Date().toISOString().slice(0, 10) + ".json";
+  const file = new File([data], name, { type: "application/json" });
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: "PTCB Tutor backup" }); $("sBackMsg").textContent = "Backup shared. Save it to Files or iCloud Drive."; return; } } catch (e) { if (e.name === "AbortError") return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  $("sBackMsg").textContent = "Backup file saved.";
+};
+$("sImportBtn").onclick = () => $("sImport").click();
+$("sImport").onchange = async () => {
+  const f = $("sImport").files[0]; if (!f) return;
+  try { const j = JSON.parse(await f.text()); if (j.app !== "ptcb-ai-tutor" || !j.state) throw 0; const pin = S.pin; S = { ...DEF(), ...j.state, set: { ...DEF().set, ...(j.state.set || {}) }, pin }; saveNow(); $("sBackMsg").textContent = "Progress restored."; }
+  catch (e) { $("sBackMsg").textContent = "That file isn't a PTCB Tutor backup."; }
+  $("sImport").value = "";
+};
+let resetArm = false;
+$("sReset").onclick = () => { if (!resetArm) { resetArm = true; $("sResetMsg").textContent = "Tap again to erase everything. Save a backup first if you want to keep it."; setTimeout(() => { resetArm = false; $("sResetMsg").textContent = ""; }, 6000); return; } const set = S.set, pin = S.pin; S = DEF(); S.set = set; S.pin = pin; saveNow(); $("sResetMsg").textContent = "All progress erased."; resetArm = false; };
+
+/* ================= boot ================= */
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {});
+renderHome(); availInfo();
+setTimeout(() => { $("splash").classList.add("gone"); setTimeout(() => $("splash").remove(), 500); }, 600);
+if (S.pin) showLock();
