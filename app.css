@@ -187,3 +187,9 @@ body[data-view=tutor] #nowBar{bottom:calc(136px + var(--bot));right:8px}
 .lion-dock.below .lion-bubble{margin-bottom:0!important;margin-top:70px}
 
 .lion{will-change:transform}.lion .eye,.lion .cap,.lion .open{will-change:transform}
+
+.coachbar{position:sticky;top:calc(var(--top) + 54px);z-index:6;background:var(--sky);color:#fff;border-radius:16px;padding:8px 10px;margin-top:10px}
+.coachbar p{margin:0 0 2px;font-weight:600}
+.coachbar .row{margin-top:4px}.coachbar button{border-color:#fff;background:transparent;color:#fff;min-height:40px}
+.coachbar .primary{background:var(--acc);border-color:var(--acc);margin-left:0}
+.lesson h2.now{background:#fff3c4;color:#10223a;border-radius:8px;padding:2px 6px;margin-left:-6px;box-shadow:0 0 0 3px var(--acc)}

@@ -1,6 +1,7 @@
 // PTCB AI Tutor - free, private, on-device study app.
 import BANK from "./data/bank.js";
 import LESSONS from "./data/lessons.js";
+import COACH from "./data/coach.js";
 
 const L = "ABCD";
 const DN = { M: "Medications", S: "Patient Safety and Quality Assurance", O: "Order Entry and Processing", F: "Federal Requirements" };
@@ -41,6 +42,7 @@ $("pinIn").addEventListener("keydown", (e) => { if (e.key === "Enter") tryUnlock
 const VIEWS = ["home", "learn", "practice", "drugs", "tutor", "settings"];
 const TITLES = { home: "PTCB AI Tutor", learn: "Lessons", practice: "Practice", drugs: "Top 200 drugs", tutor: "AI teacher", settings: "Settings" };
 function view(v) {
+  if (v !== "learn" && typeof CO !== "undefined" && CO) stopCoach(false);
   for (const x of VIEWS) $("v-" + x).classList.toggle("hide", x !== v);
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
   $("title").textContent = TITLES[v]; curView = v; document.body.dataset.view = v; if (typeof lionDock === "function") { lionDock(); if (v === "tutor") $("lionBubble").classList.add("hide"); }
@@ -86,7 +88,7 @@ function renderHome() {
   $("hRecent").innerHTML = S.R.length ? S.R.slice(0, 8).map((a) => `<li><span>${esc(a.when)} · ${esc(a.label)}</span><b>${a.correct}/${a.total}</b></li>`).join("") : '<li class="muted">No sessions yet.</li>';
 }
 $("hWeak").onclick = () => { view("practice"); const w = weakList(); if (w.length) startPractice(shuffle(w).slice(0, 20), "My missed questions"); };
-$("hCoach").onclick = () => { const l = LESSONS.find((x) => !S.lessons.includes(x.id)) || LESSONS[0]; view("learn"); openLesson(l.id); coachLesson(l, $("lSpeak")); };
+$("hCoach").onclick = () => { const l = LESSONS.find((x) => !S.lessons.includes(x.id)) || LESSONS[0]; view("learn"); openLesson(l.id); coachLesson(l); };
 $("hExam").onclick = () => { view("practice"); mode("exam"); };
 
 /* ================= lessons ================= */
@@ -121,12 +123,12 @@ function openLesson(id) {
   curLesson = LESSONS.find((l) => l.id === id);
   $("lList").classList.add("hide"); $("lRead").classList.remove("hide");
   $("lBody").innerHTML = `<h1>${curLesson.n}. ${esc(curLesson.title)}</h1>` + md(curLesson.body);
-  $("lDone").textContent = S.lessons.includes(id) ? "Completed ✓" : "Mark complete ✓";
+  $("lDone").textContent = S.lessons.includes(id) ? "Completed ✓" : "Mark complete ✓"; $("coachDone").classList.add("hide"); $("coachBar").classList.add("hide");
   window.scrollTo(0, 0);
 }
-$("lBack").onclick = () => { stopSpeak(); renderLessons(); };
-$("lSpeak").onclick = () => { if (speaking) { stopSpeak(); return; } coachLesson(curLesson, $("lSpeak")); };
-$("lRead2").onclick = () => { if (speaking) { stopSpeak(); return; } speak(curLesson.title + ". " + plain(curLesson.body), $("lRead2")); };
+$("lBack").onclick = () => { stopCoach(false); stopSpeak(); renderLessons(); };
+$("lSpeak").onclick = () => { if (CO) { stopCoach(false); return; } coachLesson(curLesson); };
+$("lRead2").onclick = () => { if (CO) stopCoach(false); if (speaking) { stopSpeak(); return; } speak(curLesson.title + ". " + plain(curLesson.body), $("lRead2")); };
 $("lDone").onclick = () => { if (!S.lessons.includes(curLesson.id)) S.lessons.push(curLesson.id); save(); $("lDone").textContent = "Completed ✓"; };
 $("lQuiz").onclick = () => { stopSpeak(); view("practice"); mode("practice"); $("pFrom").value = curLesson.quiz; startPractice(shuffle(pool(curLesson.quiz)).slice(0, 10), "Lesson " + curLesson.n + " quiz"); };
 $("lAsk").onclick = () => { stopSpeak(); view("tutor"); $("askIn").value = `I just studied "${curLesson.title}". Ask me 3 PTCE-style questions on it, one at a time.`; };
@@ -435,16 +437,47 @@ const coachName = () => S.set.coach || (S.set.name ? S.set.name + "'s Assistant"
 const CHEER = ["Nice work.", "You've got this.", "Great focus.", "That's exactly right.", "Keep that momentum going.", "Love it. Let's keep going."];
 const NUDGE = ["No worries, this one trips up a lot of people.", "Good try. Let's lock this in.", "That's okay. Now you'll remember it."];
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
-function coachLesson(lesson, btn) {
-  // Teaching only: no questions during coaching. Quizzes stay on the "Quiz me on this" button.
-  const nm = S.set.name ? ", " + S.set.name : "";
+// Coach me: teaches every section in order with simple explanations and examples. No questions until the lesson is finished.
+let CO = null;
+function lessonSections(lesson) {
   const secs = lesson.body.split(/\n(?=## )/).map((x) => x.trim()).filter(Boolean);
-  const items = [{ status: `🎧 Lesson ${lesson.n}`, say: `Hi${nm}. I'm ${coachName()}. Today we're learning ${lesson.title}. Get comfortable and just listen.` }];
-  secs.forEach((sec) => { const head = (sec.match(/^## (.+)/) || [, ""])[1]; items.push({ status: "🎧 " + (head || lesson.title), say: plain(sec) }); });
-  items.push({ status: "🎉 Lesson complete", say: `That's the end of lesson ${lesson.n}${nm}. ${pick(["Great job staying focused.", "You're one step closer to passing the PTCE.", "Nice work today. Take a short break and come back stronger.", "Well done. You're building real exam confidence."])}` });
-  if (!S.lessons.includes(lesson.id)) { S.lessons.push(lesson.id); save(); }
-  return runQueue(items, btn);
+  const scripts = COACH[lesson.id] || [];
+  return secs.map((sec, i) => { const head = (sec.match(/^## (.+)/) || [, lesson.title])[1].replace(/^\d+\.\s*/, ""); const sc = scripts[i] || {}; return { head, talk: sc.talk || plain(sec), simple: sc.simple || plain(sec).split(". ").slice(0, 2).join(". ") + "." }; });
 }
+function coachLesson(lesson) {
+  stopCoach(true);
+  CO = { lesson, secs: lessonSections(lesson), i: 0 };
+  $("coachBar").classList.remove("hide"); $("coachDone").classList.add("hide"); $("lSpeak").textContent = "■ Stop coaching";
+  playCoach(0, false, true);
+}
+function markSection(i) { const hs = $("lBody").querySelectorAll("h2"); hs.forEach((h, k) => h.classList.toggle("now", k === i)); if (hs[i]) hs[i].scrollIntoView({ behavior: "smooth", block: "center" }); $("coachPos").textContent = `Part ${i + 1} of ${CO.secs.length}: ${CO.secs[i].head}`; }
+function playCoach(i, simple, intro) {
+  if (!CO) return;
+  CO.i = i; markSection(i);
+  const sec = CO.secs[i], nm = S.set.name ? ", " + S.set.name : "", items = [];
+  if (intro) items.push({ status: `🎧 Lesson ${CO.lesson.n}`, say: `Hi${nm}. I'm ${coachName()}. Today I'll teach you ${CO.lesson.title}, step by step. Just relax and listen. We'll do questions only at the very end.` });
+  if (simple) items.push({ status: "🔁 Simpler: " + sec.head, say: `Let me say that more simply. ${sec.simple}` });
+  else items.push({ status: `🎧 Part ${i + 1} of ${CO.secs.length}: ${sec.head}`, say: (i > 0 ? `Next: ${sec.head}. ` : "") + sec.talk });
+  runQueue(items, null);
+  const rid = runId, me = CO;
+  waitSpeech(rid).then((finished) => { if (!finished || CO !== me) return; if (CO.i < CO.secs.length - 1) playCoach(CO.i + 1, false, false); else finishCoach(); });
+}
+function waitSpeech(rid) { return new Promise((res) => { const iv = setInterval(() => { if (runId !== rid) { clearInterval(iv); res(false); } else if (!speaking) { clearInterval(iv); res(true); } }, 200); }); }
+function finishCoach() {
+  const nm = S.set.name ? ", " + S.set.name : "", l = CO.lesson;
+  $("lBody").querySelectorAll("h2").forEach((h) => h.classList.remove("now"));
+  $("coachBar").classList.add("hide"); $("lSpeak").textContent = "🎧 Coach me";
+  if (!S.lessons.includes(l.id)) { S.lessons.push(l.id); save(); }
+  CO = null; $("coachDone").classList.remove("hide"); $("coachDone").scrollIntoView({ behavior: "smooth", block: "center" });
+  speak(`That's the whole lesson${nm}. ${pick(["Great job staying focused.", "You're one step closer to passing the PTCE.", "Well done. You're building real exam confidence."])} When you're ready, tap the button for questions.`);
+}
+function stopCoach(silent) { if (!CO) return; CO = null; if (!silent) stopSpeak(); $("coachBar").classList.add("hide"); $("lSpeak").textContent = "🎧 Coach me"; $("lBody").querySelectorAll("h2").forEach((h) => h.classList.remove("now")); }
+$("cPrev").onclick = () => { if (CO) playCoach(Math.max(0, CO.i - 1), false, false); };
+$("cNext").onclick = () => { if (!CO) return; if (CO.i < CO.secs.length - 1) playCoach(CO.i + 1, false, false); else finishCoach(); };
+$("cSimple").onclick = () => { if (CO) playCoach(CO.i, true, false); };
+$("cStop").onclick = () => stopCoach(false);
+$("cdQuiz").onclick = () => $("lQuiz").click();
+$("cdLater").onclick = () => $("coachDone").classList.add("hide");
 
 
 /* ================= Lion coach ================= */
